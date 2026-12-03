@@ -653,8 +653,7 @@ export function createCircuit(scene, pbrTextures = null) {
     group.add(markingsMesh);
   }
 
-  // Asphalt shoulder verge + gravel run-off strips outside tarmac
-  const shoulderGeo = buildTrackRibbon(samples, BARRIER_HALF_WIDTH, -0.01);
+  // Asphalt shoulder verge + gravel run-off strips outside tarmac (reuses core.shoulderGeo)
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
     color: 0x69645a,
@@ -806,9 +805,7 @@ export function createCircuit(scene, pbrTextures = null) {
     group.add(board);
   });
 
-  // 4. Starting Grid & Checkered Finish Line + 5-Bulb Countdown Gantry
-  const finishX = 40;
-  const finishZ = 108;
+  // 4. Starting Grid & Checkered Finish Line + 5-Bulb Countdown Gantry (reuses finishX/finishZ)
   const checkCanvas = document.createElement('canvas');
   checkCanvas.width = 256;
   checkCanvas.height = 64;
