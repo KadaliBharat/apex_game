@@ -8,9 +8,10 @@ export const CAMERA_MODES = Object.freeze([
 
 /**
  * Multi-mode motorsport camera controller:
- * 0 = Spring-damped Third-Person Chase Camera
+ * 0 = Spring-damped Third-Person Chase Camera with speed-sensitive look-ahead & FOV
  * 1 = Bonnet / Hood Camera
- * 2 = Interior Driver Cockpit Camera (visible steering wheel & front fenders)
+ * 2 = Interior Driver Cockpit Camera (calibrated per car geometry)
+ * + Smooth turntable orbit mode for Menu & Garage inspection
  */
 export class CameraRig {
   constructor(camera) {
@@ -23,11 +24,18 @@ export class CameraRig {
     this._localLook = new THREE.Vector3();
     this._desiredPos = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
-    this._axisY = new THREE.Vector3(0, 1, 0);
+    this._quat = new THREE.Quaternion();
   }
 
   cycleMode() {
     this.modeIndex = (this.modeIndex + 1) % CAMERA_MODES.length;
+    return CAMERA_MODES[this.modeIndex];
+  }
+
+  setMode(idx) {
+    if (idx >= 0 && idx < CAMERA_MODES.length) {
+      this.modeIndex = idx;
+    }
     return CAMERA_MODES[this.modeIndex];
   }
 
@@ -44,53 +52,79 @@ export class CameraRig {
   }
 
   _computeTargets(car, speed = 0, steerAngle = 0, boosting = false) {
-    const speedRatio = Math.min(1, Math.abs(speed) / 65);
-    const yaw = car.rotation.y;
+    const speedRatio = Math.min(1, Math.abs(speed) / 70);
+    const isConcept = car.userData?.spec?.modelFormat === 'glb-carconcept';
 
     if (this.modeIndex === 1) {
       // Hood Camera (+Z forward)
-      this._localOffset.set(0, 1.05, 0.58);
-      this._localLook.set(steerAngle * 2.5, 0.85, 22);
+      this._localOffset.set(0, isConcept ? 1.04 : 1.02, 0.56);
+      this._localLook.set(steerAngle * 2.4, 0.85, 24);
     } else if (this.modeIndex === 2) {
-      // Cockpit Camera (driver eye inside glass canopy)
-      this._localOffset.set(-0.28, 1.02, -0.22);
-      this._localLook.set(-0.22 + steerAngle * 2.2, 0.88, 22);
+      // Cockpit Camera inside canopy
+      const eyeX = isConcept ? 0.0 : -0.32;
+      const eyeY = isConcept ? 0.94 : 0.96;
+      const eyeZ = isConcept ? 0.25 : -0.18;
+      this._localOffset.set(eyeX, eyeY, eyeZ);
+      this._localLook.set(eyeX * 0.75 + steerAngle * 2.2, 0.86, 24);
     } else {
       // Third-person Chase Camera (behind -Z, looking ahead +Z)
-      const dist = 7.8 + speedRatio * 2.1 + (boosting ? 0.85 : 0);
-      const height = 2.95 + speedRatio * 0.45;
-      this._localOffset.set(-steerAngle * 0.9, height, -dist);
-      this._localLook.set(steerAngle * 2.4, 1.05, 11 + speedRatio * 4);
+      const dist = 7.4 + speedRatio * 2.0 + (boosting ? 0.9 : 0);
+      const height = 2.68 + speedRatio * 0.42;
+      this._localOffset.set(-steerAngle * 0.85, height, -dist);
+      this._localLook.set(steerAngle * 2.2, 1.08, 12 + speedRatio * 5);
     }
 
-    this._localOffset.applyAxisAngle(this._axisY, yaw);
-    this._localLook.applyAxisAngle(this._axisY, yaw);
+    this._quat.copy(car.quaternion);
+    this._localOffset.applyQuaternion(this._quat);
+    this._localLook.applyQuaternion(this._quat);
 
     this._desiredPos.copy(car.position).add(this._localOffset);
     this._desiredLook.copy(car.position).add(this._localLook);
 
-    const targetFov =
-      this.modeIndex === 0
-        ? 58 + speedRatio * 9 + (boosting ? 5 : 0)
-        : 66 + speedRatio * 6 + (boosting ? 4 : 0);
-    return targetFov;
+    // Prevent camera from dipping below track deck
+    this._desiredPos.y = Math.max(car.position.y + 0.55, this._desiredPos.y);
+
+    return this.modeIndex === 0
+      ? 58 + speedRatio * 10 + (boosting ? 5.5 : 0)
+      : 66 + speedRatio * 6 + (boosting ? 4 : 0);
+  }
+
+  updateMenuOrbit(car, time) {
+    const ang = time * 0.32 + 0.65;
+    const rad = 6.2;
+    this._desiredPos.set(
+      car.position.x + Math.sin(ang) * rad,
+      car.position.y + 1.95 + Math.sin(time * 0.5) * 0.18,
+      car.position.z + Math.cos(ang) * rad
+    );
+    this._desiredLook.set(car.position.x, car.position.y + 0.72, car.position.z);
+
+    this.currentPos.lerp(this._desiredPos, 0.08);
+    this.currentLook.lerp(this._desiredLook, 0.12);
+    this.camera.position.copy(this.currentPos);
+    this.camera.lookAt(this.currentLook);
+
+    if (Math.abs(this.camera.fov - 48) > 0.05) {
+      this.currentFov = 48;
+      this.camera.fov = 48;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   update(car, dt, { speed = 0, steerAngle = 0, boosting = false } = {}) {
     const targetFov = this._computeTargets(car, speed, steerAngle, boosting);
 
     if (this.modeIndex === 0) {
-      const posAlpha = 1 - Math.exp(-8.5 * dt);
-      const lookAlpha = 1 - Math.exp(-13 * dt);
+      const posAlpha = 1 - Math.exp(-9.5 * dt);
+      const lookAlpha = 1 - Math.exp(-14.5 * dt);
       this.currentPos.lerp(this._desiredPos, posAlpha);
       this.currentLook.lerp(this._desiredLook, lookAlpha);
     } else {
-      // Tightly coupled interior/hood camera mount
       this.currentPos.copy(this._desiredPos);
-      this.currentLook.lerp(this._desiredLook, 1 - Math.exp(-22 * dt));
+      this.currentLook.lerp(this._desiredLook, 1 - Math.exp(-24 * dt));
     }
 
-    const fovAlpha = 1 - Math.exp(-6 * dt);
+    const fovAlpha = 1 - Math.exp(-6.5 * dt);
     const nextFov = this.currentFov + (targetFov - this.currentFov) * fovAlpha;
     if (Math.abs(nextFov - this.camera.fov) > 0.03) {
       this.currentFov = nextFov;

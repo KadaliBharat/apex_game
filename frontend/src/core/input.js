@@ -1,7 +1,7 @@
 /**
- * Keyboard input state for Phase 1 circuit driving preview:
- * WASD/Arrows steer & throttle, Space handbrake, Shift nitro preview,
- * C switch camera, R reset vehicle, F3 FPS counter toggle.
+ * Keyboard input controller:
+ * WASD / Arrows steer & throttle/brake, Space handbrake, Shift nitro,
+ * C / 1-3 camera modes, R reset car to track, Esc/P pause, F3 FPS counter, M mute.
  */
 export class InputController {
   constructor(handlers = {}) {
@@ -15,8 +15,13 @@ export class InputController {
       }
       if (!event.repeat) {
         if (code === 'KeyC') this.handlers.onCameraToggle?.();
+        if (code === 'Digit1') this.handlers.onCameraSelect?.(0);
+        if (code === 'Digit2') this.handlers.onCameraSelect?.(1);
+        if (code === 'Digit3') this.handlers.onCameraSelect?.(2);
         if (code === 'KeyR') this.handlers.onReset?.();
+        if (code === 'Escape' || code === 'KeyP') this.handlers.onPauseToggle?.();
         if (code === 'F3') this.handlers.onFpsToggle?.();
+        if (code === 'KeyM') this.handlers.onMuteToggle?.();
       }
       this.keys.add(code);
     };

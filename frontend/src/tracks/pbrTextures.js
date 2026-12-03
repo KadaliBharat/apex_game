@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * Procedural PBR texture generators (Albedo, Normal, Roughness) plus
- * fictional motorsport sponsor billboards for Phase 1 circuit rendering.
+ * Loads Poly Haven CC0 1K PBR texture sets (asphalt, grass, hillside rock-grass, concrete barrier)
+ * plus generates FIA kerbs, braking markers, metal flake clearcoat normal map,
+ * foliage cards, and original motorsport sponsor textures.
  */
 
 function hash2d(ix, iy, seed = 1337) {
@@ -11,35 +12,7 @@ function hash2d(ix, iy, seed = 1337) {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
-function valueNoise2d(x, y, seed = 1337) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const u = fx * fx * (3 - 2 * fx);
-  const v = fy * fy * (3 - 2 * fy);
-  const a = hash2d(ix, iy, seed);
-  const b = hash2d(ix + 1, iy, seed);
-  const c = hash2d(ix, iy + 1, seed);
-  const d = hash2d(ix + 1, iy + 1, seed);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
-function fbm2d(x, y, seed = 1337, octaves = 3) {
-  let total = 0;
-  let amp = 0.5;
-  let freq = 1;
-  let norm = 0;
-  for (let o = 0; o < octaves; o += 1) {
-    total += valueNoise2d(x * freq, y * freq, seed + o * 53) * amp;
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.02;
-  }
-  return total / norm;
-}
-
-function heightBufferToNormalTexture(heightBuf, size, strength = 2.4, repeatX = 1, repeatY = 1) {
+function heightBufferToNormalTexture(heightBuf, size, strength = 2.0, repeatX = 1, repeatY = 1) {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -49,7 +22,6 @@ function heightBufferToNormalTexture(heightBuf, size, strength = 2.4, repeatX = 
 
   const img = ctx.createImageData(size, size);
   const out = img.data;
-
   for (let y = 0; y < size; y += 1) {
     const ym = (y - 1 + size) % size;
     const yp = (y + 1) % size;
@@ -77,136 +49,62 @@ function heightBufferToNormalTexture(heightBuf, size, strength = 2.4, repeatX = 
   return tex;
 }
 
-/**
- * Generates seamless racing tarmac Albedo + Normal + Roughness maps along U (road width) x V (track length).
- */
-export function createAsphaltPBRMaps(size = 512) {
-  if (typeof document === 'undefined') return { map: null, normalMap: null, roughnessMap: null };
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
+function configureTex(tex, { isColor = false, repeatX = 1, repeatY = 1, anisotropy = 8 } = {}) {
+  if (!tex) return null;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = anisotropy;
+  return tex;
+}
 
-  const rCanvas = document.createElement('canvas');
-  rCanvas.width = size;
-  rCanvas.height = size;
-  const rctx = rCanvas.getContext('2d');
-  if (!ctx || !rctx) return { map: null, normalMap: null, roughnessMap: null };
+export async function loadCircuitPBRTextures() {
+  const loader = new THREE.TextureLoader();
 
-  const img = ctx.createImageData(size, size);
-  const rimg = rctx.createImageData(size, size);
-  const data = img.data;
-  const rdata = rimg.data;
-  const heightBuf = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const idx = y * size + x;
-      const pIdx = idx * 4;
-      const u = x / size;
-      const laneDist = Math.abs(u - 0.5) * 2;
-      const racingGroove = Math.exp(-Math.pow((laneDist - 0.36) * 4.5, 2));
-
-      const grit = hash2d(x, y, 503);
-      const stone = fbm2d(x * 0.25, y * 0.25, 701, 2);
-      const patch = fbm2d(x * 0.04, y * 0.03, 811, 2);
-      heightBuf[idx] = stone * 0.58 + grit * 0.42 - racingGroove * 0.1;
-
-      const shade = 44 + grit * 14 + (stone - 0.5) * 16 + (patch - 0.5) * 10 - racingGroove * 11;
-      data[pIdx] = Math.max(18, Math.min(255, Math.round(shade * 0.98)));
-      data[pIdx + 1] = Math.max(18, Math.min(255, Math.round(shade * 1.01)));
-      data[pIdx + 2] = Math.max(20, Math.min(255, Math.round(shade * 1.06)));
-      data[pIdx + 3] = 255;
-
-      const rough = Math.round((0.86 - racingGroove * 0.24 - (patch - 0.5) * 0.1) * 255);
-      rdata[pIdx] = rough;
-      rdata[pIdx + 1] = rough;
-      rdata[pIdx + 2] = rough;
-      rdata[pIdx + 3] = 255;
+  const safeLoad = async (url, opts) => {
+    try {
+      const tex = await loader.loadAsync(url);
+      return configureTex(tex, opts);
+    } catch {
+      return null;
     }
-  }
-  ctx.putImageData(img, 0, 0);
-  rctx.putImageData(rimg, 0, 0);
+  };
 
-  // Crisp track edge boundary lines & dashed center racing divider
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
-  ctx.fillRect(16, 0, 12, size);
-  ctx.fillRect(size - 28, 0, 12, size);
+  const [
+    asphaltDiff,
+    asphaltNorm,
+    asphaltRough,
+    grassDiff,
+    grassNorm,
+    grassRough,
+    rockGrassDiff,
+    rockGrassNorm,
+    concreteDiff,
+    concreteNorm,
+  ] = await Promise.all([
+    safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 2.2, repeatY: 135 }),
+    safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 2.2, repeatY: 135 }),
+    safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 2.2, repeatY: 135 }),
+    safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 48, repeatY: 48 }),
+    safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 48, repeatY: 48 }),
+    safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 48, repeatY: 48 }),
+    safeLoad('./textures/pbr/aerial_grass_rock_diff_1k.jpg', { isColor: true, repeatX: 28, repeatY: 28 }),
+    safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 28, repeatY: 28 }),
+    safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 4, repeatY: 1 }),
+    safeLoad('./textures/pbr/concrete_barrier_nor_gl_1k.jpg', { isColor: false, repeatX: 4, repeatY: 1 }),
+  ]);
 
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
-  for (let d = 24; d < size; d += 128) {
-    ctx.fillRect(size * 0.5 - 4, d, 8, 64);
-  }
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.ClampToEdgeWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 8;
-
-  const roughnessMap = new THREE.CanvasTexture(rCanvas);
-  roughnessMap.colorSpace = THREE.NoColorSpace;
-  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-
-  const normalMap = heightBufferToNormalTexture(heightBuf, size, 2.2, 1, 1);
-  if (normalMap) {
-    normalMap.wrapS = THREE.ClampToEdgeWrapping;
-    normalMap.wrapT = THREE.RepeatWrapping;
-  }
-
-  return { map, normalMap, roughnessMap };
+  return {
+    asphalt: { map: asphaltDiff, normalMap: asphaltNorm, roughnessMap: asphaltRough },
+    grass: { map: grassDiff, normalMap: grassNorm, roughnessMap: grassRough },
+    hillside: { map: rockGrassDiff, normalMap: rockGrassNorm },
+    concrete: { map: concreteDiff, normalMap: concreteNorm },
+  };
 }
 
 /**
- * Generates natural turf grass texture + blade height normal map.
- */
-export function createTurfPBRMaps(size = 512) {
-  if (typeof document === 'undefined') return { map: null, normalMap: null };
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return { map: null, normalMap: null };
-
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  const heightBuf = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const idx = y * size + x;
-      const pIdx = idx * 4;
-      const blade = fbm2d(x * 0.22, y * 0.14, 17, 3);
-      const soil = fbm2d(x * 0.03, y * 0.03, 99, 2);
-      const fine = hash2d(x, y, 409);
-      heightBuf[idx] = blade * 0.72 + fine * 0.28;
-
-      const dryMask = Math.max(0, (soil - 0.6) * 1.9);
-      const r = 46 + blade * 22 + dryMask * 28 + fine * 5;
-      const g = 78 + blade * 30 + fine * 7;
-      const b = 34 + blade * 15 + dryMask * 9 + fine * 5;
-      data[pIdx] = Math.min(255, Math.round(r));
-      data[pIdx + 1] = Math.min(255, Math.round(g));
-      data[pIdx + 2] = Math.min(255, Math.round(b));
-      data[pIdx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(36, 36);
-  map.anisotropy = 4;
-
-  const normalMap = heightBufferToNormalTexture(heightBuf, size, 1.8, 36, 36);
-  return { map, normalMap };
-}
-
-/**
- * Red/white FIA apex kerb striped texture.
+ * Red/white FIA apex kerb texture.
  */
 export function createKerbTexture() {
   if (typeof document === 'undefined') return null;
@@ -218,14 +116,60 @@ export function createKerbTexture() {
 
   ctx.fillStyle = '#c81e1e';
   ctx.fillRect(0, 0, 128, 64);
-  ctx.fillStyle = '#e2e8f0';
+  ctx.fillStyle = '#e5e7eb';
   ctx.fillRect(0, 64, 128, 64);
+
+  // Subtle tire rubber scuffs across apex kerb
+  ctx.fillStyle = 'rgba(15, 20, 26, 0.24)';
+  ctx.fillRect(46, 0, 22, 128);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Painted white track boundary lines & braking-zone skidmarks overlay strip.
+ */
+export function createRoadMarkingsTexture(size = 512) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Dark rubbered-in dual wheel tracks along left/right halves of racing groove
+  const gL = ctx.createLinearGradient(size * 0.22, 0, size * 0.42, 0);
+  gL.addColorStop(0, 'rgba(12, 14, 18, 0)');
+  gL.addColorStop(0.5, 'rgba(10, 12, 16, 0.34)');
+  gL.addColorStop(1, 'rgba(12, 14, 18, 0)');
+  ctx.fillStyle = gL;
+  ctx.fillRect(size * 0.22, 0, size * 0.2, size);
+
+  const gR = ctx.createLinearGradient(size * 0.58, 0, size * 0.78, 0);
+  gR.addColorStop(0, 'rgba(12, 14, 18, 0)');
+  gR.addColorStop(0.5, 'rgba(10, 12, 16, 0.34)');
+  gR.addColorStop(1, 'rgba(12, 14, 18, 0)');
+  ctx.fillStyle = gR;
+  ctx.fillRect(size * 0.58, 0, size * 0.2, size);
+
+  // Crisp FIA track boundary white lines (left & right edges)
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+  ctx.fillRect(10, 0, 12, size);
+  ctx.fillRect(size - 22, 0, 12, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 70);
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -238,7 +182,82 @@ export function createCarPaintFlakeNormalMap(size = 128) {
   for (let i = 0; i < size * size; i += 1) {
     heightBuf[i] = hash2d(i % size, Math.floor(i / size), 991);
   }
-  return heightBufferToNormalTexture(heightBuf, size, 0.35, 8, 8);
+  return heightBufferToNormalTexture(heightBuf, size, 0.32, 8, 8);
+}
+
+/**
+ * Natural leaf-cluster texture for instanced organic tree canopies (zero solid icosahedrons).
+ */
+export function createFoliageTexture(size = 256, tintHex = '#2f5e24') {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, size, size);
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  for (let i = 0; i < 240; i += 1) {
+    const r = Math.sqrt(hash2d(i, 1, 71)) * size * 0.44;
+    const ang = hash2d(i, 2, 71) * Math.PI * 2;
+    const lx = cx + Math.cos(ang) * r;
+    const ly = cy + Math.sin(ang) * r;
+    const leafR = 8 + hash2d(i, 3, 71) * 14;
+    const shade = 0.72 + hash2d(i, 4, 71) * 0.55;
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(ang);
+    ctx.fillStyle = tintHex;
+    ctx.globalAlpha = 0.88;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, leafR, leafR * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (shade > 1.0) {
+      ctx.fillStyle = 'rgba(170, 215, 110, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(leafR * 0.15, -leafR * 0.1, leafR * 0.55, leafR * 0.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Corner braking-distance sign board (50m / 100m / 150m).
+ */
+export function createDistanceBoardTexture(metersText) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 118, 118);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '900 58px Arial Black, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(metersText), 64, 68);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 /**
