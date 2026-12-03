@@ -1,30 +1,52 @@
 import * as THREE from 'three';
+import {
+  computeChaseKinematics,
+  resolveCameraObstruction,
+  stepSpringDamperScalar,
+  stepSpringDamperVec3,
+  updateFollowDirectionXZ,
+} from './chaseCameraSolver.js';
 
 export const CAMERA_MODES = Object.freeze([
-  { id: 'chase', label: 'CHASE CAM' },
-  { id: 'hood', label: 'HOOD CAM' },
-  { id: 'cockpit', label: 'COCKPIT CAM' },
+  { id: 'chase', label: 'CHASE CAM', baseFov: 56 },
+  { id: 'hood', label: 'HOOD CAM', baseFov: 62 },
+  { id: 'cockpit', label: 'COCKPIT CAM', baseFov: 60 },
 ]);
 
 /**
- * Multi-mode motorsport camera controller:
- * 0 = Spring-damped Third-Person Chase Camera with speed-sensitive look-ahead & FOV
- * 1 = Bonnet / Hood Camera
- * 2 = Interior Driver Cockpit Camera (calibrated per car geometry)
- * + Smooth turntable orbit mode for Menu & Garage inspection
+ * Dynamic multi-mode motorsport camera controller:
+ * - Mode 0 (Chase): critically spring-damped third-person follow cam with velocity lag,
+ *   accel/brake longitudinal shift, speed FOV, corner apex lead & lean roll, and
+ *   Rapier + tunnel ceiling obstruction protection.
+ * - Mode 1 (Hood) & Mode 2 (Cockpit): preserved first-person race views.
+ * - Menu modes: Showroom turntable & overhead track panoramic sweep.
  */
 export class CameraRig {
   constructor(camera) {
     this.camera = camera;
     this.modeIndex = 0;
-    this.currentPos = new THREE.Vector3();
-    this.currentLook = new THREE.Vector3();
-    this.currentFov = 58;
-    this._localOffset = new THREE.Vector3();
-    this._localLook = new THREE.Vector3();
-    this._desiredPos = new THREE.Vector3();
+
+    this.currentPos = new THREE.Vector3(0, 6, -12);
+    this.posVel = { x: 0, y: 0, z: 0 };
+    this.currentLook = new THREE.Vector3(0, 1.5, 10);
+    this.lookVel = { x: 0, y: 0, z: 0 };
+
+    this.followDir = { x: 0, y: 0, z: 1 };
+    this.distSpring = { value: 5.55, velocity: 0 };
+    this.heightSpring = { value: 2.02, velocity: 0 };
+    this.apexSpring = { value: 0, velocity: 0 };
+    this.rollSpring = { value: 0, velocity: 0 };
+    this.fovSpring = { value: 56, velocity: 0 };
+    this.elapsed = 0;
+
+    // Reusable scratch vectors (zero per-frame allocations)
+    this._fwd = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+    this._up = new THREE.Vector3(0, 1, 0);
+    this._pivot = new THREE.Vector3();
+    this._rawDesired = new THREE.Vector3();
+    this._clampedDesired = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
-    this._quat = new THREE.Quaternion();
   }
 
   cycleMode() {
@@ -44,117 +66,232 @@ export class CameraRig {
   }
 
   snap(car, getGroundHeightAt = null) {
-    this._computeTargets(car, 0, 0, false, getGroundHeightAt);
-    this.currentPos.copy(this._desiredPos);
-    this.currentLook.copy(this._desiredLook);
-    this.camera.position.copy(this.currentPos);
-    this.camera.lookAt(this.currentLook);
-  }
+    if (!car) return;
+    this._fwd.set(0, 0, 1).applyQuaternion(car.quaternion).normalize();
+    this._fwd.y = 0;
+    if (this._fwd.lengthSq() > 1e-4) this._fwd.normalize();
+    else this._fwd.set(0, 0, 1);
 
-  _computeTargets(car, speed = 0, steerAngle = 0, boosting = false, getGroundHeightAt = null) {
-    const speedRatio = Math.min(1, Math.abs(speed) / 70);
-    const isConcept = car.userData?.spec?.modelFormat === 'glb-carconcept';
+    this.followDir.x = this._fwd.x;
+    this.followDir.y = 0;
+    this.followDir.z = this._fwd.z;
 
-    if (this.modeIndex === 1) {
-      // Hood Camera (+Z forward)
-      this._localOffset.set(0, isConcept ? 1.04 : 1.02, 0.56);
-      this._localLook.set(steerAngle * 2.4, 0.85, 24);
-    } else if (this.modeIndex === 2) {
-      // Cockpit Camera inside canopy
-      const eyeX = isConcept ? 0.0 : -0.32;
-      const eyeY = isConcept ? 0.94 : 0.96;
-      const eyeZ = isConcept ? 0.25 : -0.18;
-      this._localOffset.set(eyeX, eyeY, eyeZ);
-      this._localLook.set(eyeX * 0.75 + steerAngle * 2.2, 0.86, 24);
-    } else {
-      // Third-person Chase Camera (behind -Z, looking ahead +Z)
-      const dist = 7.4 + speedRatio * 2.0 + (boosting ? 0.9 : 0);
-      const height = 2.68 + speedRatio * 0.42;
-      this._localOffset.set(-steerAngle * 0.85, height, -dist);
-      this._localLook.set(steerAngle * 2.2, 1.08, 12 + speedRatio * 5);
-    }
-
-    this._quat.copy(car.quaternion);
-    this._localOffset.applyQuaternion(this._quat);
-    this._localLook.applyQuaternion(this._quat);
-
-    this._desiredPos.copy(car.position).add(this._localOffset);
-    this._desiredLook.copy(car.position).add(this._localLook);
-
-    // Prevent chase/bumper cameras from ever clipping below track or hillside terrain
-    const groundY = getGroundHeightAt ? getGroundHeightAt(this._desiredPos.x, this._desiredPos.z) : car.position.y;
-    const minY = this.modeIndex === 0 ? Math.max(car.position.y + 0.65, groundY + 0.95) : car.position.y + 0.55;
-    this._desiredPos.y = Math.max(minY, this._desiredPos.y);
-
-    return this.modeIndex === 0
-      ? 58 + speedRatio * 10 + (boosting ? 5.5 : 0)
-      : 66 + speedRatio * 6 + (boosting ? 4 : 0);
-  }
-
-  updateMenuOrbit(car, time) {
-    // Center hero car in open middle stage cleanly above bottom showroom dock
-    const ang = -0.82 + Math.sin(time * 0.26) * 0.36;
-    const rad = 5.4;
-    this._desiredPos.set(
-      car.position.x + Math.cos(ang) * rad,
-      car.position.y + 1.42 + Math.sin(time * 0.5) * 0.10,
-      car.position.z + Math.sin(ang) * rad
-    );
-    this._desiredLook.set(car.position.x, car.position.y + 0.22, car.position.z);
-
-    this.currentPos.lerp(this._desiredPos, 0.08);
-    this.currentLook.lerp(this._desiredLook, 0.12);
-    this.camera.position.copy(this.currentPos);
-    this.camera.lookAt(this.currentLook);
-
-    if (Math.abs(this.camera.fov - 48) > 0.05) {
-      this.currentFov = 48;
-      this.camera.fov = 48;
-      this.camera.updateProjectionMatrix();
-    }
-  }
-
-  updateMenuOverhead(time) {
-    // High panoramic aerial orbit showcasing entire Grand Prix circuit & stadium bowls
-    const ang = -0.55 + time * 0.08;
-    const rad = 248;
-    this._desiredPos.set(Math.cos(ang) * rad, 178, -36 + Math.sin(ang) * rad);
-    this._desiredLook.set(0, 4, -40);
-
-    this.currentPos.lerp(this._desiredPos, 0.06);
-    this.currentLook.lerp(this._desiredLook, 0.08);
-    this.camera.position.copy(this.currentPos);
-    this.camera.lookAt(this.currentLook);
-
-    if (Math.abs(this.camera.fov - 54) > 0.05) {
-      this.currentFov = 54;
-      this.camera.fov = 54;
-      this.camera.updateProjectionMatrix();
-    }
-  }
-
-  update(car, dt, { speed = 0, steerAngle = 0, boosting = false, getGroundHeightAt = null } = {}) {
-    const targetFov = this._computeTargets(car, speed, steerAngle, boosting, getGroundHeightAt);
+    this.distSpring.value = 5.55;
+    this.distSpring.velocity = 0;
+    this.heightSpring.value = 2.02;
+    this.heightSpring.velocity = 0;
+    this.apexSpring.value = 0;
+    this.apexSpring.velocity = 0;
+    this.rollSpring.value = 0;
+    this.rollSpring.velocity = 0;
+    this.fovSpring.value = CAMERA_MODES[this.modeIndex].baseFov;
+    this.fovSpring.velocity = 0;
+    this.posVel.x = this.posVel.y = this.posVel.z = 0;
+    this.lookVel.x = this.lookVel.y = this.lookVel.z = 0;
 
     if (this.modeIndex === 0) {
-      const posAlpha = 1 - Math.exp(-9.5 * dt);
-      const lookAlpha = 1 - Math.exp(-14.5 * dt);
-      this.currentPos.lerp(this._desiredPos, posAlpha);
-      this.currentLook.lerp(this._desiredLook, lookAlpha);
+      this.currentPos.set(
+        car.position.x - this.followDir.x * 5.55,
+        car.position.y + 2.02,
+        car.position.z - this.followDir.z * 5.55
+      );
+      if (getGroundHeightAt) {
+        this.currentPos.y = Math.max(this.currentPos.y, getGroundHeightAt(this.currentPos.x, this.currentPos.z) + 0.72);
+      }
+      this.currentLook.set(
+        car.position.x + this.followDir.x * 9.5,
+        car.position.y + 1.32,
+        car.position.z + this.followDir.z * 9.5
+      );
     } else {
-      this.currentPos.copy(this._desiredPos);
-      this.currentLook.lerp(this._desiredLook, 1 - Math.exp(-24 * dt));
+      this._computeMountedTargets(car, 0);
+      this.currentPos.copy(this._clampedDesired);
+      this.currentLook.copy(this._desiredLook);
     }
 
-    const fovAlpha = 1 - Math.exp(-6.5 * dt);
-    const nextFov = this.currentFov + (targetFov - this.currentFov) * fovAlpha;
-    if (Math.abs(nextFov - this.camera.fov) > 0.03) {
-      this.currentFov = nextFov;
-      this.camera.fov = nextFov;
-      this.camera.updateProjectionMatrix();
-    }
-
+    this.camera.up.set(0, 1, 0);
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLook);
+    this.camera.fov = this.fovSpring.value;
+    this.camera.updateProjectionMatrix();
   }
+
+  _computeMountedTargets(car, boosting) {
+    this._fwd.set(0, 0, 1).applyQuaternion(car.quaternion).normalize();
+    this._right.set(1, 0, 0).applyQuaternion(car.quaternion).normalize();
+    this._up.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
+
+    if (this.modeIndex === 1) {
+      // Hood camera
+      this._clampedDesired
+        .copy(car.position)
+        .addScaledVector(this._fwd, 0.85)
+        .addScaledVector(this._up, 1.05);
+      this._desiredLook
+        .copy(car.position)
+        .addScaledVector(this._fwd, 24)
+        .addScaledVector(this._up, 0.9);
+      return boosting ? 66 : 62;
+    }
+
+    // Cockpit camera
+    this._clampedDesired
+      .copy(car.position)
+      .addScaledVector(this._fwd, 0.08)
+      .addScaledVector(this._up, 1.08)
+      .addScaledVector(this._right, -0.26);
+    this._desiredLook
+      .copy(car.position)
+      .addScaledVector(this._fwd, 28)
+      .addScaledVector(this._up, 1.02)
+      .addScaledVector(this._right, -0.15);
+    return boosting ? 63 : 60;
+  }
+
+  updateMenuOrbit(car, elapsed) {
+    if (!car) return;
+    const angle = 0.72 + Math.sin(elapsed * 0.16) * 0.24;
+    const radius = 5.4;
+    const cx = car.position.x + Math.sin(angle) * radius;
+    const cz = car.position.z + Math.cos(angle) * radius;
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.set(cx, car.position.y + 1.56, cz);
+    this.camera.lookAt(car.position.x - 1.0, car.position.y + 0.62, car.position.z + 0.65);
+    if (Math.abs(this.camera.fov - 46) > 0.1) {
+      this.camera.fov = 46;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  updateMenuOverhead(elapsed) {
+    const a = elapsed * 0.055;
+    this.camera.up.set(0, 1, 0);
+    this.camera.position.set(Math.sin(a) * 145, 290, Math.cos(a) * 145 - 45);
+    this.camera.lookAt(0, 0, -45);
+    if (Math.abs(this.camera.fov - 56) > 0.1) {
+      this.camera.fov = 56;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  update(
+    car,
+    dt,
+    {
+      speed = 0,
+      steerAngle = 0,
+      longAccel = 0,
+      latAccel = 0,
+      worldVel = null,
+      boosting = false,
+      braking = false,
+      inTunnel = false,
+      surfaceType = 'asphalt',
+      getGroundHeightAt = null,
+      raycastEnvironment = null,
+    } = {}
+  ) {
+    if (!car) return;
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    this.elapsed += safeDt;
+
+    if (this.modeIndex !== 0) {
+      const mountedFov = this._computeMountedTargets(car, boosting);
+      const lerpAlpha = 1 - Math.exp(-26 * safeDt);
+      this.currentPos.lerp(this._clampedDesired, lerpAlpha);
+      this.currentLook.lerp(this._desiredLook, lerpAlpha);
+      const fovNow = stepSpringDamperScalar(this.fovSpring, mountedFov, 70, 0.95, safeDt);
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(this.currentPos);
+      this.camera.lookAt(this.currentLook);
+      if (Math.abs(this.camera.fov - fovNow) > 0.04) {
+        this.camera.fov = fovNow;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    this._fwd.set(0, 0, 1).applyQuaternion(car.quaternion).normalize();
+    updateFollowDirectionXZ(this.followDir, this._fwd, worldVel, speed, safeDt, this.followDir);
+
+    // Camera right vector orthogonal to horizontal follow direction (Y-up cross followDir)
+    const rightX = -this.followDir.z;
+    const rightZ = this.followDir.x;
+
+    // Sign-consistent lateral G dot camera right
+    const signedLatAccel = Number.isFinite(latAccel) ? latAccel : 0;
+
+    const kin = computeChaseKinematics({
+      speedMs: speed,
+      longAccel,
+      latAccel: signedLatAccel,
+      steerAngle,
+      boosting,
+      braking,
+      inTunnel,
+      surfaceType,
+      elapsed: this.elapsed,
+    });
+
+    const smoothDist = stepSpringDamperScalar(this.distSpring, kin.targetDist, 42, 0.92, safeDt);
+    const smoothHeight = stepSpringDamperScalar(this.heightSpring, kin.targetHeight, 48, 0.94, safeDt);
+    const smoothApex = stepSpringDamperScalar(this.apexSpring, kin.targetApexShift, 32, 0.92, safeDt);
+    const smoothRoll = stepSpringDamperScalar(this.rollSpring, kin.targetRoll, 38, 0.94, safeDt);
+    const smoothFov = stepSpringDamperScalar(this.fovSpring, kin.targetFov, 44, 0.95, safeDt);
+
+    // Pivot inside car roof/cabin envelope for collision raycast origin
+    this._pivot.set(car.position.x, car.position.y + 1.32, car.position.z);
+
+    this._rawDesired.set(
+      car.position.x - this.followDir.x * smoothDist + rightX * (smoothApex * 0.24),
+      car.position.y + smoothHeight + kin.kerbMicroY,
+      car.position.z - this.followDir.z * smoothDist + rightZ * (smoothApex * 0.24)
+    );
+
+    const tunnelCapY = inTunnel ? car.position.y + 5.65 : null;
+    resolveCameraObstruction({
+      pivotPos: this._pivot,
+      desiredPos: this._rawDesired,
+      resolvedOut: this._clampedDesired,
+      minDist: 2.15,
+      inTunnel,
+      tunnelMaxCeilingY: tunnelCapY,
+      getGroundHeightAt,
+      raycastEnvironment,
+    });
+
+    // If obstructed close to wall/ceiling, respond rapidly so camera never tunnels through geometry
+    const wasClamped = this._clampedDesired.distanceToSquared(this._rawDesired) > 0.04;
+    const posStiffness = wasClamped ? 220 : 120;
+    stepSpringDamperVec3(this.currentPos, this.posVel, this._clampedDesired, posStiffness, 0.92, safeDt);
+
+    // Hard final safety clamp against ground/tunnel after spring overshoot
+    if (getGroundHeightAt) {
+      this.currentPos.y = Math.max(this.currentPos.y, getGroundHeightAt(this.currentPos.x, this.currentPos.z) + 0.65);
+    }
+    if (inTunnel && tunnelCapY !== null && this.currentPos.y > tunnelCapY) {
+      this.currentPos.y = tunnelCapY;
+    }
+
+    this._desiredLook.set(
+      car.position.x + this.followDir.x * kin.lookAheadDist + rightX * smoothApex,
+      car.position.y + 1.28 + clampVerticalPitchOffset(this._fwd.y),
+      car.position.z + this.followDir.z * kin.lookAheadDist + rightZ * smoothApex
+    );
+    stepSpringDamperVec3(this.currentLook, this.lookVel, this._desiredLook, 185, 0.95, safeDt);
+
+    // Apply delicate horizon roll around look direction
+    this.camera.up.set(rightX * Math.sin(smoothRoll), Math.cos(smoothRoll), rightZ * Math.sin(smoothRoll)).normalize();
+    this.camera.position.copy(this.currentPos);
+    this.camera.lookAt(this.currentLook);
+
+    if (Math.abs(this.camera.fov - smoothFov) > 0.04) {
+      this.camera.fov = smoothFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+}
+
+function clampVerticalPitchOffset(fwdY) {
+  return Math.max(-1.1, Math.min(1.4, fwdY * 3.5));
 }

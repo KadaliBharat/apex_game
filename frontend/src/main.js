@@ -15,6 +15,7 @@ import { GameHUD, formatRaceTime } from './ui/hud.js';
 
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
+const _listenerRight = new THREE.Vector3();
 const FIXED_DT = 1 / 60;
 
 async function bootstrap() {
@@ -38,11 +39,12 @@ async function bootstrap() {
   let cameraRig = null;
   let pbrTextures = null;
   let flakeNormalMap = null;
-  let activeTrackId = 'gp-circuit';
+  let activeTrackId = params.get('track') || 'gp-circuit';
   let trackSwapToken = 0;
 
   hud = new GameHUD(uiRoot, {
     onCarChange(carId, color) {
+      audio.setPlayerCar(carId);
       rebuildGridWithSelection(carId, color);
     },
     onColorChange(color) {
@@ -73,27 +75,34 @@ async function bootstrap() {
       const m = audio.toggleMute();
       hud.setMuteLabel(m);
     },
+    onVolumeChange(vols) {
+      audio.setVolumes(vols);
+    },
     async onStartRace({ carId, color, totalLaps, trackId }) {
-      audio.unlock();
+      audio.unlock(carId);
       if (trackId && trackId !== activeTrackId) {
         await switchTrack(trackId);
       }
       startRace(carId, color, totalLaps);
+      audio.triggerEngineStart(carId);
     },
     onResume() {
+      audio.unlock(activeCarId);
       raceManager?.resume();
       hud.showPause(false);
     },
     onRestart() {
-      audio.unlock();
+      audio.unlock(hud.selectedCarId);
       hud.showPause(false);
       startRace(hud.selectedCarId, hud.selectedColor, hud.selectedLaps);
+      audio.triggerEngineStart(hud.selectedCarId);
     },
     onExitMenu() {
       returnToMenu();
     },
   });
   hud.setMuteLabel(audio.muted);
+  hud.setVolumeValues(audio.getVolumes());
 
   hud.setLoadingProgress(0.08, 'Initializing WebGL2 Engine...');
   engine = createRenderEngine(canvas, 'high');
@@ -134,6 +143,7 @@ async function bootstrap() {
   raceManager = new RaceManager(circuit, { totalLaps: 3 });
 
   let racers = [];
+  let aiRacers = [];
   let aiControllers = [];
   let playerRacer = null;
   let lastCountdownMark = null;
@@ -141,6 +151,7 @@ async function bootstrap() {
   let activeColor = SPORTS_CARS[0].defaultColor;
   let lastPlayerGear = 1;
   let collisionAudioCooldown = 0;
+  let countdownRevRpm = 950;
 
   function clearGrid() {
     for (const r of racers) {
@@ -150,6 +161,7 @@ async function bootstrap() {
       }
     }
     racers = [];
+    aiRacers = [];
     aiControllers = [];
     playerRacer = null;
   }
@@ -229,6 +241,7 @@ async function bootstrap() {
       if (entry.isPlayer) {
         playerRacer = racerObj;
       } else {
+        aiRacers.push(racerObj);
         aiControllers.push(new AIRacerController(vehicle, circuit, slotIdx - 1));
       }
     });
@@ -265,6 +278,7 @@ async function bootstrap() {
 
     lastCountdownMark = null;
     lastPlayerGear = 1;
+    countdownRevRpm = 950;
     collisionAudioCooldown = 0;
     hud.toggleFullMap(false);
     raceManager.startCountdown(totalLaps);
@@ -279,7 +293,9 @@ async function bootstrap() {
 
   function returnToMenu() {
     raceManager.state = RACE_STATES.MENU;
+    audio.triggerEngineStop(activeCarId);
     audio.updateEngine({ active: false });
+    audio.updateAiVehicles({ active: false, aiRacers });
     audio.updateCrowdAmbience({ active: false });
     buildGrid(hud.selectedCarId, hud.selectedColor);
     hud.showScreen('menu');
@@ -325,6 +341,7 @@ async function bootstrap() {
         raceManager.pause();
         hud.showPause(true);
         audio.updateEngine({ active: false });
+        audio.updateAiVehicles({ active: false, aiRacers });
       } else if (raceManager.state === RACE_STATES.PAUSED) {
         raceManager.resume();
         hud.showPause(false);
@@ -356,6 +373,8 @@ async function bootstrap() {
   let elapsed = 0;
   let fpsFrames = 0;
   let fpsTimer = 0;
+  let smoothedFrameMs = 16.6;
+  let smoothedPhysicsMs = 0.8;
   let lastState = RACE_STATES.MENU;
 
   function tick() {
@@ -363,11 +382,17 @@ async function bootstrap() {
 
     const frameDt = Math.min(0.05, clock.getDelta());
     elapsed += frameDt;
+    smoothedFrameMs = smoothedFrameMs * 0.9 + frameDt * 1000 * 0.1;
     if (collisionAudioCooldown > 0) collisionAudioCooldown = Math.max(0, collisionAudioCooldown - frameDt);
     fpsFrames += 1;
     fpsTimer += frameDt;
     if (fpsTimer >= 0.4) {
-      hud.updateFps(fpsFrames / fpsTimer);
+      hud.updateFps(fpsFrames / fpsTimer, {
+        frameMs: smoothedFrameMs,
+        physicsMs: smoothedPhysicsMs,
+        vehicleCount: racers.length,
+        audioLabel: audio.getStatus().statusLabel,
+      });
       fpsFrames = 0;
       fpsTimer = 0;
     }
@@ -449,10 +474,13 @@ async function bootstrap() {
     }
 
     accumulator += frameDt;
+    const tPhyStart = performance.now();
     while (accumulator >= FIXED_DT) {
       physics.stepFixed(FIXED_DT);
       accumulator -= FIXED_DT;
     }
+    const phyElapsedMs = performance.now() - tPhyStart;
+    smoothedPhysicsMs = smoothedPhysicsMs * 0.85 + phyElapsedMs * 0.15;
 
     const interpAlpha = accumulator / FIXED_DT;
     for (const r of racers) {
@@ -487,38 +515,75 @@ async function bootstrap() {
 
     let inTunnel = false;
     if (playerRacer) {
-      cameraRig.update(playerRacer.mesh, frameDt, {
-        speed: playerRacer.vehicle.speedMs,
-        steerAngle: playerRacer.vehicle.steerAngle,
-        boosting: playerRacer.vehicle.boosting,
-        getGroundHeightAt: circuit.getGroundHeightAt,
-      });
-      engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
-
+      const pv = playerRacer.vehicle;
       inTunnel = Boolean(
         circuit.isPointInTunnel?.(playerRacer.mesh.position.x, playerRacer.mesh.position.z)
       );
 
-      if (isRacing && playerRacer.vehicle.gear !== lastPlayerGear) {
-        if (playerRacer.vehicle.gear >= 1 && lastPlayerGear >= 1) {
-          audio.playShiftBlip(playerRacer.vehicle.gear > lastPlayerGear);
+      cameraRig.update(playerRacer.mesh, frameDt, {
+        speed: pv.speedMs,
+        steerAngle: pv.steerAngle,
+        longAccel: pv.longAccel,
+        latAccel: pv.latAccel,
+        worldVel: pv.worldVel,
+        boosting: pv.boosting,
+        braking: pv.braking,
+        inTunnel,
+        surfaceType: pv.surfaceType,
+        getGroundHeightAt: circuit.getGroundHeightAt,
+        raycastEnvironment: physics.raycastEnvironment,
+      });
+      engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
+
+      if (isRacing && pv.gear !== lastPlayerGear) {
+        if (pv.gear >= 1 && lastPlayerGear >= 1) {
+          audio.playShiftBlip(pv.gear > lastPlayerGear);
         }
-        lastPlayerGear = playerRacer.vehicle.gear;
+        lastPlayerGear = pv.gear;
       }
-      if (isRacing && playerRacer.vehicle.collisionImpact > 7.0 && collisionAudioCooldown <= 0) {
-        audio.playCollision(playerRacer.vehicle.collisionImpact);
+      if (isRacing && pv.collisionImpact > 7.0 && collisionAudioCooldown <= 0) {
+        audio.playCollision(pv.collisionImpact);
         collisionAudioCooldown = 0.25;
+      }
+
+      const idleBase = playerRacer.carSpec.audioProfile?.idleRpm || 950;
+      const maxRpm = playerRacer.carSpec.redlineRpm || 8400;
+      let effectiveRpm = pv.rpm;
+      if (rState === RACE_STATES.COUNTDOWN && Math.abs(pv.actualSpeedMs) < 1.5) {
+        const targetGridRev = pInput.throttle > 0.05 ? idleBase + pInput.throttle * (maxRpm * 0.62) : idleBase;
+        countdownRevRpm += (targetGridRev - countdownRevRpm) * Math.min(1, frameDt * 7.5);
+        effectiveRpm = countdownRevRpm;
+        pv.rpm = effectiveRpm;
       }
 
       audio.updateEngine({
         active: isRacing || rState === RACE_STATES.COUNTDOWN,
-        rpm: playerRacer.vehicle.rpm,
-        maxRpm: playerRacer.carSpec.redlineRpm,
-        throttle: isRacing ? pInput.throttle : pInput.throttle * 0.4,
+        carId: playerRacer.carSpec.id,
+        rpm: effectiveRpm,
+        maxRpm,
+        idleRpm: idleBase,
+        throttle: isRacing ? Math.max(0, pInput.throttle) : Math.max(0, pInput.throttle * 0.65),
+        speedMs: pv.actualSpeedMs,
+        braking: pv.braking,
+        boosting: pv.boosting,
+        drifting: pv.drifting,
+        offTrack: pv.offTrack,
+        surfaceType: pv.surfaceType,
+        slipRatio: pv.wheelSlip || 0,
+        handbrake: pInput.handbrake,
+        longAccel: pv.longAccel,
         inTunnel,
-        slipRatio:
-          (Math.abs(playerRacer.vehicle.steerAngle) * Math.abs(playerRacer.vehicle.speedMs)) / 18 +
-          (pInput.handbrake && Math.abs(playerRacer.vehicle.speedMs) > 6 ? 0.8 : 0),
+        dt: frameDt,
+      });
+
+      engine.camera.updateMatrixWorld();
+      _listenerRight.setFromMatrixColumn(engine.camera.matrixWorld, 0);
+      audio.updateAiVehicles({
+        active: isRacing || rState === RACE_STATES.COUNTDOWN,
+        listenerPos: engine.camera.position,
+        listenerRight: _listenerRight,
+        listenerVel: pv.worldVel,
+        aiRacers,
       });
 
       const dBowl = Math.hypot(playerRacer.mesh.position.x + 172, playerRacer.mesh.position.z - 38);

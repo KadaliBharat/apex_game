@@ -281,10 +281,27 @@ export class GameHUD {
       <div id="pause-modal" class="modal-overlay hidden">
         <div class="modal-card">
           <h2>RACE PAUSED</h2>
-          <div class="pill-row" style="margin-bottom:1rem">
+          <div class="pill-row" style="margin-bottom:0.85rem">
             <button type="button" class="pill-opt" data-pause-qual="low">QUALITY: LOW</button>
             <button type="button" class="pill-opt" data-pause-qual="medium">QUALITY: MED</button>
             <button type="button" class="pill-opt active" data-pause-qual="high">QUALITY: HIGH</button>
+          </div>
+          <div class="audio-mixer-card">
+            <div class="mixer-row">
+              <label for="vol-master">MASTER AUDIO</label>
+              <input id="vol-master" type="range" min="0" max="100" value="85" />
+              <span id="val-vol-master">85%</span>
+            </div>
+            <div class="mixer-row">
+              <label for="vol-engine">ENGINE LEVEL</label>
+              <input id="vol-engine" type="range" min="0" max="100" value="90" />
+              <span id="val-vol-engine">90%</span>
+            </div>
+            <div class="mixer-row">
+              <label for="vol-sfx">ROAD &amp; SFX</label>
+              <input id="vol-sfx" type="range" min="0" max="100" value="85" />
+              <span id="val-vol-sfx">85%</span>
+            </div>
           </div>
           <div class="modal-actions">
             <button id="btn-resume" class="btn-enter" style="margin-top:0" type="button">RESUME RACE</button>
@@ -400,6 +417,18 @@ export class GameHUD {
       this.callbacks.onMuteToggle?.();
     });
 
+    const bindVolSlider = (inputId, labelId, key) => {
+      document.getElementById(inputId)?.addEventListener('input', (e) => {
+        const pct = Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0));
+        const lbl = document.getElementById(labelId);
+        if (lbl) lbl.textContent = `${Math.round(pct)}%`;
+        this.callbacks.onVolumeChange?.({ [key]: pct / 100 });
+      });
+    };
+    bindVolSlider('vol-master', 'val-vol-master', 'master');
+    bindVolSlider('vol-engine', 'val-vol-engine', 'engine');
+    bindVolSlider('vol-sfx', 'val-vol-sfx', 'sfx');
+
     document.getElementById('minimap-wrap')?.addEventListener('click', () => {
       this.toggleFullMap();
     });
@@ -456,6 +485,19 @@ export class GameHUD {
     if (btn) btn.textContent = muted ? 'AUDIO OFF' : 'AUDIO ON';
   }
 
+  setVolumeValues({ master = 0.85, engine = 0.9, sfx = 0.85 } = {}) {
+    const apply = (id, valId, val) => {
+      const pct = Math.round(Math.max(0, Math.min(1, val)) * 100);
+      const inp = document.getElementById(id);
+      const lbl = document.getElementById(valId);
+      if (inp) inp.value = String(pct);
+      if (lbl) lbl.textContent = `${pct}%`;
+    };
+    apply('vol-master', 'val-vol-master', master);
+    apply('vol-engine', 'val-vol-engine', engine);
+    apply('vol-sfx', 'val-vol-sfx', sfx);
+  }
+
   setTractionLabel(enabled) {
     const btn = document.getElementById('btn-tc');
     if (btn) btn.textContent = enabled ? 'TC ON' : 'TC OFF';
@@ -492,10 +534,15 @@ export class GameHUD {
     document.getElementById('fps-chip')?.classList.toggle('hidden', !this.fpsVisible);
   }
 
-  updateFps(fps) {
+  updateFps(fps, perf = {}) {
     if (!this.fpsVisible) return;
     const el = document.getElementById('fps-chip');
-    if (el) el.textContent = `${Math.round(fps)} FPS`;
+    if (!el) return;
+    const frameMs = Number.isFinite(perf.frameMs) ? perf.frameMs.toFixed(1) : (1000 / Math.max(1, fps)).toFixed(1);
+    const phyMs = Number.isFinite(perf.physicsMs) ? ` · PHY ${perf.physicsMs.toFixed(1)}ms` : '';
+    const cars = Number.isFinite(perf.vehicleCount) ? ` · ${perf.vehicleCount}C` : '';
+    const aud = perf.audioLabel ? ` · ${perf.audioLabel}` : '';
+    el.textContent = `${Math.round(fps)} FPS · ${frameMs}ms${phyMs}${cars}${aud}`;
   }
 
   showScreen(mode) {

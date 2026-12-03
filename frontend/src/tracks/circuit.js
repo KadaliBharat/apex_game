@@ -45,8 +45,10 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
   const innerConcreteMat = new THREE.MeshStandardMaterial({
     map: pbr?.concrete?.map || null,
     normalMap: pbr?.concrete?.normalMap || null,
-    color: 0x3b4252,
-    roughness: 0.86,
+    color: 0x5a6373,
+    emissive: 0x332b20,
+    emissiveIntensity: 0.42,
+    roughness: 0.82,
     side: THREE.DoubleSide,
   });
   const portalMat = new THREE.MeshStandardMaterial({
@@ -144,7 +146,7 @@ function buildTunnels(group, samples, tunnelSegments, pbr) {
     for (const frac of [0.22, 0.5, 0.78]) {
       const lIdx = Math.round(startIdx + (endIdx - startIdx) * frac);
       const ls = samples[lIdx];
-      const ptLight = new THREE.PointLight(0xffdfb0, 48, 48, 1.45);
+      const ptLight = new THREE.PointLight(0xffe0b2, 78, 76, 1.3);
       ptLight.position.set(ls.point.x, ls.point.y + archHeight - 1.2, ls.point.z);
       group.add(ptLight);
     }

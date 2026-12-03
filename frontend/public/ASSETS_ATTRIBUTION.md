@@ -57,3 +57,33 @@ All six GT3 race cars were customized in Blender (`tools/build_gt3_fleet.py`) wi
 - **`draco_decoder.js`, `draco_decoder.wasm`, `draco_wasm_wrapper.js`**
   - **Source**: Three.js / Google Draco (`node_modules/three/examples/jsm/libs/draco/gltf/`)
   - **License**: **Apache License 2.0**
+
+## 5. Authentic Automotive Engine & Track SFX Recordings (`frontend/public/audio/`, `tools/build_gt3_audio.py`)
+All in-game engine loops, shifts, exhaust pops, road/tyre/kerb/gravel surfaces, collision impacts, and ambient beds were processed into seamless OGG Vorbis stems (`tools/build_gt3_audio.py`) exclusively from verified open-licensed field recordings and game audio repositories (**no commercial game/movie/YouTube rips**; any model without an exact licensed recording uses an explicitly documented authentic engine-family match):
+
+### Per-Vehicle Engine Stems (`frontend/public/audio/engines/<car-id>/`)
+Each vehicle directory contains 13 telemetry-mapped categories (`idle`, `low`, `mid`, `high`, `redline`, `accel_load`, `decel`, `overrun`, `upshift`, `downshift`, `backfire`, `start`, `stop`):
+
+- **`bmw-m4-gt3` (Inline-6 / BMW GT Motorsport)**
+  - **Sources**: `BMW M3 GT2 (2010)` (`https://commons.wikimedia.org/wiki/File:BMW_M3_GT2_(2010).ogg`) & `McLaren-BMW F1 GTR (1995)` (`https://commons.wikimedia.org/wiki/File:McLaren-BMW_F1_GTR_(1995).ogg`) by Edvvc (**CC BY-SA 3.0**), blended with steady base loops from `Car Engine Loop 96kHz` by LeeZH (**CC-BY 3.0**, `https://opengameart.org/content/car-engine-loop-96khz-4s`), `Racing Car Engine Sound Loops` by qubodup (**CC0 1.0**, `https://opengameart.org/content/racing-car-engine-sound-loops`), and `Car Engine Start 02` (**CC0 1.0**, `https://opengameart.org/content/car-engine-start-up-02`).
+  - **Substitution Note**: Direct BMW GT predecessor (`BMW M3 GT2`) + BMW Motorsport `F1 GTR` upper harmonic layer used in place of an unencumbered M4 GT3 field recording.
+- **`ferrari-296-gt3` (Twin-Turbo V6 / Ferrari GT)**
+  - **Sources**: `Ferrari 126C4 M2 (1984)` twin-turbo V6 (`https://commons.wikimedia.org/wiki/File:Ferrari_126C4_M2_(1984).ogg`) & `Ferrari F430 (2010)` (`https://commons.wikimedia.org/wiki/File:Ferrari_F430_(2010).ogg`) by Edvvc (**CC BY-SA 3.0**), blended with LeeZH (**CC-BY 3.0**), qubodup (**CC0 1.0**), and Umplix V8 accel/decel combustion transients (**CC-BY-SA 4.0**, `https://opengameart.org/content/generic-v8-engine-sound`).
+  - **Substitution Note**: Genuine Ferrari Twin-Turbo V6 (`126C4 M2`) paired with high-revving Ferrari `F430` GT upper harmonics represents the 296 GT3 twin-turbo V6 family.
+- **`lamborghini-huracan-gt3` (Naturally Aspirated 5.2L V10)**
+  - **Sources**: `Audi R8 LMS (2010)` (`https://commons.wikimedia.org/wiki/File:Audi_R8_LMS_(2010).ogg`) by Edvvc (**CC BY-SA 3.0**), blended with qubodup (**CC0 1.0**), LeeZH (**CC-BY 3.0**), Umplix (**CC-BY-SA 4.0**), and `Car Engine Start 01` (**CC0 1.0**, `https://opengameart.org/content/car-engine-start-01`).
+  - **Substitution Note**: Uses the mechanically sister-platform VW Group 5.2L naturally aspirated V10 `Audi R8 LMS GT3` track recording.
+- **`mercedes-amg-gt3` (Deep Motorsport V8)**
+  - **Sources**: `Mercedes-Benz CLK LM (1998)` (`https://commons.wikimedia.org/wiki/File:Mercedes-Benz_CLK_LM_(1998).ogg`) by Edvvc (**CC BY-SA 3.0**), `Generic V8 Engine Sound` (`Acc_05570` / `Dec_05581`) by Umplix (**CC-BY-SA 4.0**, `https://opengameart.org/content/generic-v8-engine-sound`), LeeZH (**CC-BY 3.0**), and qubodup (**CC0 1.0**).
+  - **Substitution Note**: Uses genuine Mercedes-Benz GT V8 (`CLK LM`) motorsport recording paired with V8 load/decel stems.
+- **`bentley-continental-gt3` (Twin-Turbo Endurance V8)**
+  - **Sources**: `Bentley Speed 8 (2003)` (`https://commons.wikimedia.org/wiki/File:Bentley-Speed-8-2003.ogg`) & `Aston Martin Rapide (2010)` (`https://commons.wikimedia.org/wiki/File:Aston_Martin_Rapide_(2010).ogg`) by Edvvc (**CC BY-SA 3.0**), Umplix V8 (**CC-BY-SA 4.0**), LeeZH (**CC-BY 3.0**), and qubodup (**CC0 1.0**).
+  - **Substitution Note**: Uses genuine Bentley Twin-Turbo V8 Le Mans (`Speed 8`) recording for midrange/high load + British GT low-RPM torque idle/rumble.
+- **`ford-mustang-gt3` (American Crossplane V8)**
+  - **Sources**: `Trophy Truck and American V8s` (`https://commons.wikimedia.org/wiki/File:Trophy_Truck_and_American_V8s.ogg`) & `AC Cobra (1964)` (`https://commons.wikimedia.org/wiki/File:AC_Cobra_(1964).ogg`) by Edvvc (**CC BY-SA 3.0**), Umplix V8 (**CC-BY-SA 4.0**), and qubodup (**CC0 1.0**).
+  - **Substitution Note**: Uses genuine high-displacement American V8 race trucks and Ford V8 Cobra field recordings to match the Mustang GT3 crossplane V8 signature.
+
+### Road, Tyre, Kerb, Gravel, Impact & Environment SFX (`frontend/public/audio/sfx/`)
+- **`tyre_screech.ogg`**: Derived from `Car Tire Squeal Skid Loop` by Vertigon (`https://opengameart.org/content/car-tire-squeal-skid-loop`, **CC-BY 3.0**).
+- **`tyre_rolling.ogg`, `kerb_rumble.ogg`, `gravel_loop.ogg`, `brake_rasp.ogg`, `collision_light.ogg`, `collision_heavy.ogg`, `nitro_whoosh.ogg`, `tunnel_ir.ogg`**: Derived from `Stunt Rally Sounds` (`terrain1`, `terrain3`, `gravel`, `bump_front`, `bump_rear`, `boost`, `wind`, `crash/04`, `crash/05`, `crash/10`, `crash/screech`, `https://opengameart.org/content/stunt-rally-sounds`, **CC-BY-SA 3.0**) and `Rumble FX` (`https://opengameart.org/content/rumble-fx`, **CC0 1.0**).
+- **`crowd_ambience.ogg`, `tunnel_ambience.ogg`**: Derived from `Background Rumble Noise` (`https://opengameart.org/content/background-rumble-noise`, **CC-BY 3.0**), `Rumble FX` (**CC0 1.0**), and `Stunt Rally` wind bed (**CC-BY-SA 3.0**).

@@ -38,6 +38,14 @@ export const SPORTS_CARS = Object.freeze([
     downforceCoeff: 2.5,
     redlineRpm: 8400,
     gearRatios: [0, 3.15, 2.22, 1.65, 1.28, 1.02, 0.83],
+    audioProfile: {
+      family: 'Inline-6 Motorsport',
+      basePath: './audio/engines/bmw-m4-gt3',
+      idleRpm: 950,
+      masterGain: 0.96,
+      overrunPopThreshold: 0.54,
+      layerRefRpms: { idle: 1050, low: 2550, mid: 4550, high: 6450, redline: 7900, accel_load: 5300, decel: 4300 },
+    },
   },
   {
     id: 'ferrari-296-gt3',
@@ -73,6 +81,14 @@ export const SPORTS_CARS = Object.freeze([
     downforceCoeff: 2.65,
     redlineRpm: 8500,
     gearRatios: [0, 3.16, 2.22, 1.65, 1.28, 1.02, 0.82],
+    audioProfile: {
+      family: 'Twin-Turbo V6',
+      basePath: './audio/engines/ferrari-296-gt3',
+      idleRpm: 980,
+      masterGain: 0.95,
+      overrunPopThreshold: 0.50,
+      layerRefRpms: { idle: 1080, low: 2650, mid: 4700, high: 6600, redline: 8050, accel_load: 5500, decel: 4450 },
+    },
   },
   {
     id: 'lamborghini-huracan-gt3',
@@ -108,6 +124,14 @@ export const SPORTS_CARS = Object.freeze([
     downforceCoeff: 2.7,
     redlineRpm: 8600,
     gearRatios: [0, 3.18, 2.24, 1.66, 1.29, 1.03, 0.83],
+    audioProfile: {
+      family: 'Naturally Aspirated V10',
+      basePath: './audio/engines/lamborghini-huracan-gt3',
+      idleRpm: 1020,
+      masterGain: 0.94,
+      overrunPopThreshold: 0.48,
+      layerRefRpms: { idle: 1120, low: 2700, mid: 4850, high: 6750, redline: 8200, accel_load: 5600, decel: 4550 },
+    },
   },
   {
     id: 'mercedes-amg-gt3',
@@ -143,6 +167,14 @@ export const SPORTS_CARS = Object.freeze([
     downforceCoeff: 2.6,
     redlineRpm: 8100,
     gearRatios: [0, 3.12, 2.19, 1.63, 1.26, 1.01, 0.81],
+    audioProfile: {
+      family: 'Affalterbach Motorsport V8',
+      basePath: './audio/engines/mercedes-amg-gt3',
+      idleRpm: 900,
+      masterGain: 1.0,
+      overrunPopThreshold: 0.44,
+      layerRefRpms: { idle: 980, low: 2450, mid: 4350, high: 6150, redline: 7650, accel_load: 5100, decel: 4100 },
+    },
   },
   {
     id: 'bentley-continental-gt3',
@@ -178,6 +210,14 @@ export const SPORTS_CARS = Object.freeze([
     downforceCoeff: 2.55,
     redlineRpm: 7900,
     gearRatios: [0, 3.08, 2.16, 1.61, 1.25, 1.0, 0.8],
+    audioProfile: {
+      family: 'Twin-Turbo Endurance V8',
+      basePath: './audio/engines/bentley-continental-gt3',
+      idleRpm: 880,
+      masterGain: 1.0,
+      overrunPopThreshold: 0.46,
+      layerRefRpms: { idle: 960, low: 2380, mid: 4200, high: 5950, redline: 7450, accel_load: 4900, decel: 3950 },
+    },
   },
   {
     id: 'ford-mustang-gt3',
@@ -213,6 +253,14 @@ export const SPORTS_CARS = Object.freeze([
     downforceCoeff: 2.45,
     redlineRpm: 8000,
     gearRatios: [0, 3.14, 2.21, 1.65, 1.28, 1.02, 0.82],
+    audioProfile: {
+      family: 'American Crossplane V8',
+      basePath: './audio/engines/ford-mustang-gt3',
+      idleRpm: 890,
+      masterGain: 1.0,
+      overrunPopThreshold: 0.44,
+      layerRefRpms: { idle: 970, low: 2400, mid: 4300, high: 6050, redline: 7550, accel_load: 5000, decel: 4000 },
+    },
   },
 ]);
 

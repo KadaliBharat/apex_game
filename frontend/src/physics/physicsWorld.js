@@ -8,6 +8,7 @@ const GROUP_GROUND = 0x0001000f;
 const GROUP_WALLS = 0x0002000f;
 const GROUP_VEHICLE = 0x0004000f;
 const WHEEL_RAY_MASK = 0x000f0001; // Membership all, raycasts hit ground bit 0 only
+const CAMERA_RAY_MASK = 0x00080003; // Camera probe hits ground (bit 0) + walls/structures (bit 1), ignores vehicles
 
 const _tmpVec = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
@@ -476,6 +477,29 @@ export async function createPhysicsWorld(circuit) {
       v.collisionImpact = speedDrop > 6.5 ? speedDrop : Math.max(0, v.collisionImpact - 18 * dt);
       v.actualSpeedMs = postSpeed;
 
+      _tmpQuat.set(q.x, q.y, q.z, q.w);
+      _tmpForward.set(0, 0, 1).applyQuaternion(_tmpQuat);
+      _tmpVec.set(1, 0, 0).applyQuaternion(_tmpQuat);
+      const forwardSpeed = lv.x * _tmpForward.x + lv.z * _tmpForward.z;
+      const latSpeed = lv.x * _tmpVec.x + lv.z * _tmpVec.z;
+      const safeDt = Math.max(0.008, dt);
+      const prevFwd = v._prevForwardSpeed ?? forwardSpeed;
+      const prevLat = v._prevLatSpeed ?? latSpeed;
+      v._prevForwardSpeed = forwardSpeed;
+      v._prevLatSpeed = latSpeed;
+      const rawLongAccel = Math.max(-35, Math.min(35, (forwardSpeed - prevFwd) / safeDt));
+      const rawLatAccel = Math.max(-35, Math.min(35, (latSpeed - prevLat) / safeDt + forwardSpeed * av.y));
+      v.longAccel = (v.longAccel || 0) * 0.65 + rawLongAccel * 0.35;
+      v.latAccel = (v.latAccel || 0) * 0.65 + rawLatAccel * 0.35;
+      v.braking = (v.controls.throttle < -0.08 && forwardSpeed > 1.8) || (Boolean(v.controls.handbrake) && postSpeed > 2.0);
+      const slipAngle = Math.atan2(Math.abs(latSpeed), Math.max(2.2, Math.abs(forwardSpeed)));
+      v.drifting = (Math.abs(latSpeed) > 3.2 || (Boolean(v.controls.handbrake) && Math.abs(v.steerAngle) > 0.08)) && postSpeed > 7.5;
+      v.wheelSlip = Math.min(2.0, slipAngle * 2.2 + (v.controls.handbrake && postSpeed > 4.0 ? 0.85 : 0) + (v.braking && postSpeed > 20 ? 0.28 : 0));
+      if (!v.worldVel) v.worldVel = { x: 0, y: 0, z: 0 };
+      v.worldVel.x = lv.x;
+      v.worldVel.y = lv.y;
+      v.worldVel.z = lv.z;
+
       // Prevent collisions from launching cars skyward or inducing barrel-rolls
       const nearest = circuit.getNearestSample(p.x, p.z, v.lastSampleIdx);
       const trackY = nearest.sample.point.y;
@@ -525,6 +549,11 @@ export async function createPhysicsWorld(circuit) {
       if (idx !== -1) vehicles.splice(idx, 1);
       if (entry?.vc) world.removeVehicleController(entry.vc);
       if (entry?.chassisBody) world.removeRigidBody(entry.chassisBody);
+    },
+    raycastEnvironment(origin, dir, maxToi = 12) {
+      const ray = new RAPIER.Ray(origin, dir);
+      const hit = world.castRay(ray, maxToi, true, undefined, CAMERA_RAY_MASK);
+      return hit ? hit.timeOfImpact : null;
     },
     stepFixed,
     destroy() {
