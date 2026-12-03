@@ -84,79 +84,84 @@ export class GameHUD {
         </div>
       </header>
 
-      <section id="menu-screen" class="menu-screen">
-        <div class="garage-panel">
-          <p class="intro-eyebrow">APEX INTERNATIONAL CIRCUIT • 6 CARS</p>
-          <h1 class="intro-title">GRAND PRIX <span>GARAGE</span></h1>
+      <section id="menu-screen" class="menu-screen showroom-stage">
+        <div class="showroom-top-row">
+          <div class="showroom-hero-info">
+            <div class="showroom-meta-line">
+              <span id="menu-track-label" class="intro-eyebrow">APEX GP CIRCUIT</span>
+              <span class="pb-badge">BEST <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
+            </div>
+            <h1 id="showroom-car-name" class="showroom-title">${activeCar.name}</h1>
+            <p id="showroom-car-class" class="showroom-subtitle">${activeCar.classLabel}</p>
+            <div class="stat-bars compact">
+              <div class="stat-row">
+                <span>SPD</span>
+                <div class="stat-track"><div id="stat-speed" class="stat-fill" style="width:${activeCar.topSpeedRating}%"></div></div>
+                <strong id="val-speed">${activeCar.topSpeedRating}</strong>
+              </div>
+              <div class="stat-row">
+                <span>ACC</span>
+                <div class="stat-track"><div id="stat-accel" class="stat-fill" style="width:${activeCar.accelRating}%"></div></div>
+                <strong id="val-accel">${activeCar.accelRating}</strong>
+              </div>
+              <div class="stat-row">
+                <span>HDL</span>
+                <div class="stat-track"><div id="stat-hand" class="stat-fill" style="width:${activeCar.handlingRating}%"></div></div>
+                <strong id="val-hand">${activeCar.handlingRating}</strong>
+              </div>
+            </div>
+          </div>
 
-          <span class="section-label">SELECT RACE CAR</span>
-          <div id="car-grid" class="car-grid">
+          <div class="showroom-session-dock">
+            <span class="dock-mini-label">SELECT CIRCUIT</span>
+            <div id="track-grid" class="pill-row track-row">
+              ${TRACK_PRESETS.map(
+                (t) => `
+                <button type="button" class="pill-opt ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}" title="${t.subtitle}">
+                  ${t.shortName}
+                </button>`
+              ).join('')}
+            </div>
+            <div class="pill-row session-subrow">
+              <button type="button" class="pill-opt active" data-laps="3">3 LAPS</button>
+              <button type="button" class="pill-opt" data-laps="5">5 LAPS</button>
+              <button type="button" class="pill-opt" data-qual="low">LOW</button>
+              <button type="button" class="pill-opt" data-qual="medium">MED</button>
+              <button type="button" class="pill-opt active" data-qual="high">HIGH</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="showroom-bottom-dock">
+          <div id="car-grid" class="car-strip">
             ${SPORTS_CARS.map(
               (c) => `
-              <button type="button" class="car-btn ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
+              <button type="button" class="car-pill ${c.id === this.selectedCarId ? 'active' : ''}" data-car-id="${c.id}">
                 <strong>${c.name}</strong>
                 <small>${c.classLabel}</small>
               </button>`
             ).join('')}
           </div>
 
-          <div class="stat-bars">
-            <div class="stat-row">
-              <span>TOP SPEED</span>
-              <div class="stat-track"><div id="stat-speed" class="stat-fill" style="width:${activeCar.topSpeedRating}%"></div></div>
-              <strong id="val-speed">${activeCar.topSpeedRating}</strong>
+          <div class="dock-divider"></div>
+
+          <div class="paint-cluster">
+            <span class="dock-mini-label">LIVERY</span>
+            <div id="swatch-row" class="swatch-row">
+              ${PAINT_SWATCHES.map(
+                (s) => `
+                <button
+                  type="button"
+                  class="swatch-btn ${s.hex === this.selectedColor ? 'active' : ''}"
+                  data-color="${s.hex}"
+                  title="${s.label}"
+                  style="background:#${s.hex.toString(16).padStart(6, '0')}"
+                ></button>`
+              ).join('')}
             </div>
-            <div class="stat-row">
-              <span>ACCELERATION</span>
-              <div class="stat-track"><div id="stat-accel" class="stat-fill" style="width:${activeCar.accelRating}%"></div></div>
-              <strong id="val-accel">${activeCar.accelRating}</strong>
-            </div>
-            <div class="stat-row">
-              <span>HANDLING</span>
-              <div class="stat-track"><div id="stat-hand" class="stat-fill" style="width:${activeCar.handlingRating}%"></div></div>
-              <strong id="val-hand">${activeCar.handlingRating}</strong>
-            </div>
           </div>
 
-          <span class="section-label">METALLIC PAINT FINISH</span>
-          <div id="swatch-row" class="swatch-row">
-            ${PAINT_SWATCHES.map(
-              (s) => `
-              <button
-                type="button"
-                class="swatch-btn ${s.hex === this.selectedColor ? 'active' : ''}"
-                data-color="${s.hex}"
-                title="${s.label}"
-                style="background:#${s.hex.toString(16).padStart(6, '0')}"
-              ></button>`
-            ).join('')}
-          </div>
-
-          <span class="section-label">SELECT CIRCUIT</span>
-          <div id="track-grid" class="pill-row track-row">
-            ${TRACK_PRESETS.map(
-              (t) => `
-              <button type="button" class="pill-opt ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}" title="${t.subtitle}">
-                ${t.shortName}
-              </button>`
-            ).join('')}
-          </div>
-
-          <span class="section-label">RACE DISTANCE & GRAPHICS</span>
-          <div class="pill-row">
-            <button type="button" class="pill-opt active" data-laps="3">3 LAPS</button>
-            <button type="button" class="pill-opt" data-laps="5">5 LAPS</button>
-            <button type="button" class="pill-opt" data-qual="low">LOW</button>
-            <button type="button" class="pill-opt" data-qual="medium">MED</button>
-            <button type="button" class="pill-opt active" data-qual="high">HIGH</button>
-          </div>
-
-          <button id="btn-start-race" class="btn-enter" type="button">START GRAND PRIX</button>
-
-          <div class="pb-note">
-            <span>TRACK BEST LAP: <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
-            <span>HDRI & PBR: POLY HAVEN CC0</span>
-          </div>
+          <button id="btn-start-race" class="btn-launch" type="button">RACE NOW →</button>
         </div>
       </section>
 
@@ -388,6 +393,11 @@ export class GameHUD {
   }
 
   _syncCarStats(spec) {
+    const titleEl = document.getElementById('showroom-car-name');
+    if (titleEl) titleEl.textContent = spec.name;
+    const classEl = document.getElementById('showroom-car-class');
+    if (classEl) classEl.textContent = spec.classLabel;
+
     document.getElementById('stat-speed').style.width = `${spec.topSpeedRating}%`;
     document.getElementById('val-speed').textContent = String(spec.topSpeedRating);
     document.getElementById('stat-accel').style.width = `${spec.accelRating}%`;
@@ -429,8 +439,8 @@ export class GameHUD {
   setTrackName(trackName) {
     const fmTitle = document.getElementById('fullmap-title');
     if (fmTitle) fmTitle.textContent = `${trackName.toUpperCase()} — LIVE TRACK MAP`;
-    const eyebrow = this.root.querySelector('.intro-eyebrow');
-    if (eyebrow) eyebrow.textContent = `${trackName.toUpperCase()} • 6 CARS`;
+    const trackLabel = document.getElementById('menu-track-label');
+    if (trackLabel) trackLabel.textContent = trackName.toUpperCase();
   }
 
   toggleFullMap(forceState) {

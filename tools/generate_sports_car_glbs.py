@@ -671,19 +671,17 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
     carbon.add_box(0.0, 0.125, 0.0, inner_wall_x * 1.92, 0.04, L * 0.88)
 
     # 2. Front aero carbon splitter & rear sculpted diffuser w/ vertical strakes (cleanly within tapered width)
-    carbon.add_box(0.0, 0.115, hz - 0.11, hw * 1.72, 0.04, 0.32)
-    carbon.add_box(0.0, 0.165, -hz + 0.12, hw * 1.44, 0.11, 0.28)
-    for fx in (-0.45, -0.17, 0.17, 0.45):
-        carbon.add_box(fx, 0.185, -hz + 0.09, 0.032, 0.145, 0.30)
+    carbon.add_box(0.0, 0.125, hz - 0.18, hw * 1.26, 0.045, 0.24)
+    carbon.add_box(0.0, 0.165, -hz + 0.12, hw * 1.38, 0.11, 0.28)
+    for fx in (-0.42, -0.16, 0.16, 0.42):
+        carbon.add_box(fx, 0.185, -hz + 0.09, 0.030, 0.14, 0.28)
     # Carbon side skirts strictly between wheel arches
     for side in (-1.0, 1.0):
         carbon.add_box(side * (hw * 0.88), 0.125, 0.0, 0.085, 0.045, spec["wheel_base"] - rw * 2.38)
 
-    # 3. Recessed front honeycomb grille + side vents + inset rear mesh fascia
-    grille.add_box(0.0, 0.30, hz - 0.08, hw * 1.12, 0.18, 0.06)
-    for side in (-1.0, 1.0):
-        grille.add_box(side * hw * 0.62, 0.30, hz - 0.16, 0.28, 0.14, 0.06, ry=side * 0.24)
-    grille.add_box(0.0, spec["rear_haunch"] * 0.62, -hz + 0.09, hw * 1.32, 0.20, 0.06)
+    # 3. Recessed front honeycomb grille + inset rear mesh fascia
+    grille.add_box(0.0, 0.27, hz - 0.10, hw * 0.94, 0.13, 0.06)
+    grille.add_box(0.0, spec["rear_haunch"] * 0.62, -hz + 0.09, hw * 1.28, 0.20, 0.06)
 
     # 4. Curved Greenhouse Canopy (flush painted A/B/C pillars + windshield & side glazing)
     cab_c = spec["cabin_center"]
@@ -824,27 +822,27 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
 
     # 6. Sleek sculpted LED Headlights & Taillight blades + Side Mirrors + Exhausts + Rear Wing
     for side in (-1.0, 1.0):
-        # Swept recessed multi-segment headlight blades wrapped into front fender
+        # Razor-thin swept LED DRL headlight strips contoured into front fenders
         headlights.add_box(
-            side * hw * 0.60,
-            spec["hood_h"] * 0.76,
-            hz - 0.25,
-            0.30,
-            0.065,
-            0.20,
-            rx=0.26,
-            ry=side * 0.30,
+            side * hw * 0.56,
+            spec["hood_h"] * 0.65,
+            hz - 0.28,
+            0.25,
+            0.026,
+            0.15,
+            rx=0.34,
+            ry=side * 0.34,
         )
-        # Sculpted door mirrors on aero carbon stalks
-        carbon.add_box(side * (hw * 0.84), belt + 0.04, cab_c + 0.36, 0.16, 0.032, 0.05, rz=side * 0.28)
-        paint.add_box(side * (hw * 0.96), belt + 0.08, cab_c + 0.34, 0.18, 0.075, 0.13, ry=-side * 0.15)
+        # Sculpted door mirrors on slim stalks
+        carbon.add_box(side * (hw * 0.84), belt + 0.03, cab_c + 0.36, 0.14, 0.026, 0.04, rz=side * 0.28)
+        paint.add_box(side * (hw * 0.94), belt + 0.06, cab_c + 0.34, 0.15, 0.06, 0.11, ry=-side * 0.15)
         # Tapered rear LED taillight blades flush inside rear quarter
         taillights.add_box(
             side * hw * 0.46,
             spec["rear_haunch"] * 0.78,
             -hz + 0.065,
             0.38,
-            0.052,
+            0.046,
             0.06,
             ry=-side * 0.18,
         )
@@ -852,11 +850,6 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
     # Full-width recessed OLED tail light blade + center F1 diffuser rain beacon
     taillights.add_box(0.0, spec["rear_haunch"] * 0.78, -hz + 0.055, hw * 0.96, 0.024, 0.05)
     taillights.add_box(0.0, 0.21, -hz + 0.01, 0.085, 0.06, 0.04)
-
-    # Carbon hood cooling louvers & recessed bumper aero canards
-    for side in (-1.0, 1.0):
-        carbon.add_box(side * 0.32, spec["hood_h"] * 0.89, zf + 0.14, 0.24, 0.020, 0.36, rx=-0.16)
-        carbon.add_box(side * (hw * 0.86), 0.27, hz - 0.28, 0.10, 0.018, 0.20, rz=side * 0.25)
 
     # Circular dark titanium exhaust tips
     ex_offsets = [-0.42, -0.30, 0.30, 0.42] if spec["exhausts"] == 4 else [-0.34, 0.34]

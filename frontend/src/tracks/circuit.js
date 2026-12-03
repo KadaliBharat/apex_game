@@ -288,10 +288,10 @@ function buildPitAndGrandstands(group, pbr, sponsorTextures) {
   pitWall.receiveShadow = true;
   group.add(pitWall);
 
-  // Team Pit Garages (6 individual motorsport bays with numbered fascias & open shutters)
-  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e2532, roughness: 0.52, metalness: 0.5 });
+  // Team Pit Garages (6 individual motorsport bays with lit architectural strips)
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x283244, roughness: 0.46, metalness: 0.55 });
   const fasciaMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42 });
-  const bayDark = new THREE.MeshStandardMaterial({ color: 0x0b0f17, roughness: 0.85 });
+  const bayDark = new THREE.MeshStandardMaterial({ color: 0x162032, roughness: 0.72 });
   const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
 
   const garageShell = new THREE.Mesh(new THREE.BoxGeometry(92, 6.2, 13), darkMetal);
