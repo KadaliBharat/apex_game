@@ -25,18 +25,25 @@ async function bootstrap() {
   const audio = new RaceAudioEngine();
   let engine = null;
   let hud = null;
+  let physics = null;
 
   hud = new GameHUD(uiRoot, {
     onCarChange(carId, color) {
       rebuildGridWithSelection(carId, color);
     },
     onColorChange(color) {
-      if (playerRacer?.mesh?.userData?.setPaintColor) {
-        playerRacer.mesh.userData.setPaintColor(color);
+      if (playerRacer) {
+        playerRacer.paintHex = color;
+        playerRacer.mesh.userData?.setPaintColor?.(color);
       }
     },
     onQualityChange(q) {
       engine?.setQuality(q);
+    },
+    onTractionToggle() {
+      if (!physics) return;
+      const next = physics.setTractionControl(!physics.getTractionControl());
+      hud.setTractionLabel(next);
     },
     onMuteToggle() {
       const m = audio.toggleMute();
@@ -87,7 +94,8 @@ async function bootstrap() {
 
   hud.setLoadingProgress(0.84, 'Initializing Rapier3D Physics World...');
   await nextFrame();
-  const physics = await createPhysicsWorld(circuit);
+  physics = await createPhysicsWorld(circuit);
+  hud.setTractionLabel(physics.getTractionControl());
 
   const cameraRig = new CameraRig(engine.camera);
   const raceManager = new RaceManager(circuit, { totalLaps: 3 });
@@ -143,6 +151,7 @@ async function bootstrap() {
         id: `${entry.spec.id}_${slotIdx}`,
         name: entry.name,
         carSpec: entry.spec,
+        paintHex: entry.color,
         isPlayer: entry.isPlayer,
         slot,
         mesh,
@@ -159,14 +168,16 @@ async function bootstrap() {
 
     raceManager.setupGrid(racers);
     if (playerRacer) {
-      cameraRig.snap(playerRacer.mesh);
+      cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
       engine.updateShadowFocus(playerRacer.slot.x, playerRacer.slot.z);
     }
+    hud.updateRaceTelemetry(raceManager.getSnapshot(), circuit, 0);
   }
 
   function rebuildGridWithSelection(carId, color) {
     if (carId === activeCarId && playerRacer) {
       activeColor = color;
+      playerRacer.paintHex = color;
       playerRacer.mesh.userData?.setPaintColor?.(color);
       return;
     }
@@ -186,12 +197,14 @@ async function bootstrap() {
     }
 
     lastCountdownMark = null;
+    hud.toggleFullMap(false);
     raceManager.startCountdown(totalLaps);
     if (playerRacer) {
       cameraRig.setMode(0);
-      cameraRig.snap(playerRacer.mesh);
+      cameraRig.snap(playerRacer.mesh, circuit.getGroundHeightAt);
       hud.setCameraLabel(cameraRig.getModeLabel());
     }
+    hud.updateRaceTelemetry(raceManager.getSnapshot(), circuit, 0);
     hud.showScreen('race');
   }
 
@@ -227,6 +240,15 @@ async function bootstrap() {
         z: s.point.z,
         yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
       });
+    },
+    onTractionToggle() {
+      const next = physics.setTractionControl(!physics.getTractionControl());
+      hud.setTractionLabel(next);
+    },
+    onMapToggle() {
+      if (raceManager.state === RACE_STATES.RACING || raceManager.state === RACE_STATES.COUNTDOWN) {
+        hud.toggleFullMap();
+      }
     },
     onPauseToggle() {
       if (raceManager.state === RACE_STATES.RACING) {
@@ -339,6 +361,7 @@ async function bootstrap() {
         accel: r.vehicle.throttleInput * 20,
         braking: r.vehicle.controls.throttle < -0.1 || r.vehicle.controls.handbrake,
         wheelRotations: r.vehicle.getWheelRotations(),
+        wheelSuspensionOffsets: r.vehicle.getWheelSuspensionOffsets(),
       });
     }
 
@@ -351,9 +374,9 @@ async function bootstrap() {
       );
     }
 
-    const standings = raceManager.getStandings();
+    const snapshot = raceManager.getSnapshot();
     if (raceManager.state === RACE_STATES.FINISHED && lastState !== RACE_STATES.FINISHED) {
-      hud.showResults(standings);
+      hud.showResults(snapshot.standings);
     }
 
     if (playerRacer) {
@@ -361,6 +384,7 @@ async function bootstrap() {
         speed: playerRacer.vehicle.speedMs,
         steerAngle: playerRacer.vehicle.steerAngle,
         boosting: playerRacer.vehicle.boosting,
+        getGroundHeightAt: circuit.getGroundHeightAt,
       });
       engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
 
@@ -375,15 +399,7 @@ async function bootstrap() {
       });
     }
 
-    hud.updateRaceTelemetry({
-      dt: frameDt,
-      standings,
-      playerRacer,
-      totalLaps: raceManager.totalLaps,
-      lapElapsedMs: raceManager.raceElapsedMs - (playerRacer?.lapStartMs ?? 0),
-      countdown: raceManager.getCountdownDisplay(),
-      circuit,
-    });
+    hud.updateRaceTelemetry(snapshot, circuit, frameDt);
 
     engine.updateSky(elapsed);
     engine.renderer.render(engine.scene, engine.camera);

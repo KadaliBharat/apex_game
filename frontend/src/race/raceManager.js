@@ -62,9 +62,10 @@ export class RaceManager {
   }
 
   setupGrid(racerConfigs) {
-    // racerConfigs: [{ id, name, isPlayer, vehicle, mesh, slot }]
+    // racerConfigs: [{ id, name, isPlayer, paintHex, carSpec, vehicle, mesh, slot }]
     this.racers = racerConfigs.map((cfg, idx) => ({
       ...cfg,
+      paintHex: cfg.paintHex ?? cfg.carSpec?.defaultColor ?? 0xe11d48,
       gridIndex: idx,
       rank: idx + 1,
       lap: 1,
@@ -166,7 +167,8 @@ export class RaceManager {
       const fwdX = 2 * (q.x * q.z + q.w * q.y);
       const fwdZ = 1 - 2 * (q.x * q.x + q.y * q.y);
       const dotFwd = fwdX * nearest.sample.flatTangent.x + fwdZ * nearest.sample.flatTangent.z;
-      racer.wrongWay = dotFwd < -0.35 && racer.vehicle.speedMs > 3.0;
+      const spd = racer.vehicle.actualSpeedMs ?? Math.abs(racer.vehicle.speedMs);
+      racer.wrongWay = dotFwd < -0.35 && spd > 2.5;
 
       if (!racer.finished) {
         const relSample = (nearest.index - finishIdx + n) % n;
@@ -241,6 +243,42 @@ export class RaceManager {
   }
 
   getStandings() {
-    return [...this.racers].sort((a, b) => a.rank - b.rank);
+    return [...this.racers].sort((a, b) => (a.rank || 99) - (b.rank || 99));
+  }
+
+  /**
+   * Authoritative single source of truth for HUD, Leaderboard, Minimap & Finish Screen.
+   * Guarantees integer values before first render (never undefined / NaN).
+   */
+  getSnapshot() {
+    const standings = this.getStandings();
+    const playerRacer = standings.find((r) => r.isPlayer) || standings[0] || null;
+    const totalCars = Math.max(1, standings.length || 6);
+    const totalLaps = Math.max(1, Number(this.totalLaps) || 3);
+    const totalCheckpoints = Math.max(1, this.circuit?.checkpoints?.length || 6);
+
+    const playerPosition = Number.isFinite(playerRacer?.rank) ? playerRacer.rank : 1;
+    const playerLap = Number.isFinite(playerRacer?.lap) ? Math.min(totalLaps, Math.max(1, playerRacer.lap)) : 1;
+    const rawNextCp = Number.isFinite(playerRacer?.nextCheckpoint) ? playerRacer.nextCheckpoint : 1;
+    const playerCheckpoint = Math.min(totalCheckpoints, Math.max(0, rawNextCp - 1));
+    const lapElapsedMs = Math.max(0, this.raceElapsedMs - (playerRacer?.lapStartMs ?? 0));
+
+    return {
+      state: this.state,
+      totalLaps,
+      totalCars,
+      totalCheckpoints,
+      raceTimerMs: Math.max(0, this.raceElapsedMs),
+      lapTimerMs: lapElapsedMs,
+      playerPosition,
+      playerLap,
+      playerCheckpoint,
+      nextCheckpointIdx: rawNextCp % totalCheckpoints,
+      playerBestLapMs: playerRacer?.bestLapMs ?? null,
+      playerWrongWay: Boolean(playerRacer?.wrongWay),
+      countdown: this.getCountdownDisplay(),
+      standings,
+      playerRacer,
+    };
   }
 }

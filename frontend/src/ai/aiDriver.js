@@ -31,6 +31,8 @@ export class AIRacerController {
     this.nearestIndex = circuit.finishSampleIdx;
     this.stuckTimer = 0;
     this.reverseTimer = 0;
+    this.stuckAttempts = 0;
+    this.recoverStabilizeTimer = 0;
   }
 
   reset(pose) {
@@ -39,6 +41,8 @@ export class AIRacerController {
     this.dynamicLaneOffset = this.baseLaneOffset;
     this.stuckTimer = 0;
     this.reverseTimer = 0;
+    this.stuckAttempts = 0;
+    this.recoverStabilizeTimer = 0;
   }
 
   update(dt, allVehicles, raceActive) {
@@ -82,7 +86,19 @@ export class AIRacerController {
       }
     }
 
-    const laneAlpha = 1 - Math.exp(-3.5 * dt);
+    // Off-track recovery bias pulls back to asphalt center cleanly
+    if (this.vehicle.offTrack) {
+      avoidOffset = clamp(this.baseLaneOffset * 0.4, -2.2, 2.2);
+    }
+
+    // Collision reaction: stabilize throttle briefly after heavy impact
+    if (this.vehicle.collisionImpact > 7.5) {
+      this.recoverStabilizeTimer = 0.65;
+    } else if (this.recoverStabilizeTimer > 0) {
+      this.recoverStabilizeTimer -= dt;
+    }
+
+    const laneAlpha = 1 - Math.exp(-3.8 * dt);
     this.dynamicLaneOffset += (avoidOffset - this.dynamicLaneOffset) * laneAlpha;
 
     // Dynamic look-ahead sample along circuit spline (10m..24m ahead)
@@ -114,26 +130,28 @@ export class AIRacerController {
       this.stuckTimer += dt;
     } else {
       this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2);
+      if (speed > 8) this.stuckAttempts = 0;
     }
 
-    if (this.stuckTimer > 2.2 && this.reverseTimer <= 0) {
-      this.reverseTimer = 1.1;
+    if (this.stuckTimer > 2.0 && this.reverseTimer <= 0) {
+      this.reverseTimer = 1.0;
       this.stuckTimer = 0;
+      this.stuckAttempts += 1;
+      if (this.stuckAttempts >= 2) {
+        const rs = samples[(this.nearestIndex + 2) % n];
+        this.vehicle.resetToPose({
+          x: rs.point.x + rs.right.x * this.baseLaneOffset,
+          y: rs.point.y + 0.08,
+          z: rs.point.z + rs.right.z * this.baseLaneOffset,
+          yaw: Math.atan2(rs.flatTangent.x, rs.flatTangent.z),
+        });
+        this.reverseTimer = 0;
+        this.stuckAttempts = 0;
+      }
     }
 
     if (this.reverseTimer > 0) {
       this.reverseTimer -= dt;
-      if (this.stuckTimer > 3.8) {
-        // Hard reposition back onto spline center if wedged permanently
-        const rs = samples[(this.nearestIndex + 2) % n];
-        this.vehicle.resetToPose({
-          x: rs.point.x,
-          y: rs.point.y + 0.08,
-          z: rs.point.z,
-          yaw: Math.atan2(rs.flatTangent.x, rs.flatTangent.z),
-        });
-        this.reverseTimer = 0;
-      }
     }
 
     const controls = solveAIControls({
@@ -145,7 +163,7 @@ export class AIRacerController {
       targetX,
       targetZ,
       maxCornerCurvature: maxCurv,
-      maxSpeedMs: this.vehicle.spec.maxSpeedMs,
+      maxSpeedMs: this.vehicle.spec.maxSpeedMs * (this.recoverStabilizeTimer > 0 ? 0.75 : 1.0),
       aggression: this.aggression,
       stuckMode: this.reverseTimer > 0,
     });

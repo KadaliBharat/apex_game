@@ -91,9 +91,9 @@ function sampleTerrainHillHeight(x, z, minTrackDist, trackY) {
 }
 
 /**
- * Builds undulating terrain mesh blended seamlessly into the track bed + vertex shading.
+ * Computes undulating terrain BufferGeometry (no DOM dependencies so physics tests can share exact collider).
  */
-function buildTerrainMesh(samples, pbr) {
+function buildTerrainGeometry(samples) {
   const size = 860;
   const segs = 96;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
@@ -125,7 +125,6 @@ function buildTerrainMesh(samples, pbr) {
     }
     const minDist = Math.sqrt(bestDistSq);
 
-    // Flatten broad pit-complex infield near main straight
     const inPitComplex = x > -58 && x < 75 && z > 106 && z < 152;
     const h = inPitComplex ? -0.04 : sampleTerrainHillHeight(x, z, minDist, bestY);
     pos.setY(i, h);
@@ -140,7 +139,10 @@ function buildTerrainMesh(samples, pbr) {
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
+  return geo;
+}
 
+function buildTerrainMesh(terrainGeo, pbr) {
   const mat = new THREE.MeshStandardMaterial({
     map: pbr?.grass?.map || null,
     normalMap: pbr?.grass?.normalMap || null,
@@ -152,7 +154,7 @@ function buildTerrainMesh(samples, pbr) {
     metalness: 0.0,
   });
 
-  const mesh = new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(terrainGeo, mat);
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -449,13 +451,9 @@ function buildInstancedTrees(group, samples) {
 }
 
 /**
- * Generates the complete Grand Prix circuit, PBR terrain, instanced barriers/kerbs/tyre walls,
- * 5-bulb Start/Finish timing gantry, pit complex, ordered checkpoint sectors, and AI spline data.
+ * Pure circuit spline, surface geometries, checkpoints & grid slots builder (headless-testable).
  */
-export function createCircuit(scene, pbrTextures = null) {
-  const group = new THREE.Group();
-  scene.add(group);
-
+export function buildCircuitCoreData() {
   const curve = new THREE.CatmullRomCurve3(CIRCUIT_CONTROL_POINTS, true, 'catmullrom', 0.5);
   const totalLength = curve.getLength();
   const up = new THREE.Vector3(0, 1, 0);
@@ -502,11 +500,132 @@ export function createCircuit(scene, pbrTextures = null) {
     });
   }
 
+  const finishX = 40;
+  const finishZ = 108;
+  const finishSampleIdx = samples.reduce((best, s, idx) => {
+    const d = Math.hypot(s.point.x - finishX, s.point.z - finishZ);
+    const bestD = Math.hypot(samples[best].point.x - finishX, samples[best].point.z - finishZ);
+    return d < bestD ? idx : best;
+  }, 0);
+
+  const checkpoints = [];
+  const cpCount = 6;
+  for (let k = 0; k < cpCount; k += 1) {
+    const sIdx = (finishSampleIdx + Math.floor((k / cpCount) * samples.length)) % samples.length;
+    const s = samples[sIdx];
+    checkpoints.push({
+      index: k,
+      sampleIndex: sIdx,
+      point: s.point.clone(),
+      tangent: s.flatTangent.clone(),
+      right: s.right.clone(),
+      halfWidth: BARRIER_HALF_WIDTH + 1.5,
+    });
+  }
+
+  const gridSlots = [];
+  for (let i = 0; i < 6; i += 1) {
+    const row = Math.floor(i / 2);
+    const col = i % 2 === 0 ? -1 : 1;
+    const gx = 30 - row * 10.5 - (i % 2) * 3.8;
+    const gz = finishZ + col * 2.65;
+    gridSlots.push({ x: gx, y: 0.02, z: gz, yaw: Math.PI / 2 });
+  }
+
+  const terrainGeo = buildTerrainGeometry(samples);
+  const asphaltGeo = buildTrackRibbon(samples, ROAD_HALF_WIDTH, 0.01);
+  const shoulderGeo = buildTrackRibbon(samples, BARRIER_HALF_WIDTH, -0.01);
+
+  function getNearestSample(x, z, hintIndex = -1) {
+    let bestIdx = 0;
+    let bestD2 = Infinity;
+    if (hintIndex >= 0) {
+      for (let offset = -24; offset <= 24; offset += 1) {
+        const idx = (hintIndex + offset + samples.length) % samples.length;
+        const p = samples[idx].point;
+        const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestIdx = idx;
+        }
+      }
+      if (bestD2 < 24 * 24) {
+        return { index: bestIdx, sample: samples[bestIdx], distSq: bestD2 };
+      }
+    }
+    for (let i = 0; i < samples.length; i += 1) {
+      const p = samples[i].point;
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = i;
+      }
+    }
+    return { index: bestIdx, sample: samples[bestIdx], distSq: bestD2 };
+  }
+
+  function getGroundHeightAt(x, z, hintIndex = -1) {
+    const nearest = getNearestSample(x, z, hintIndex);
+    const minDist = Math.sqrt(nearest.distSq);
+    if (x > -58 && x < 75 && z > 106 && z < 152) {
+      return -0.04;
+    }
+    return sampleTerrainHillHeight(x, z, minDist, nearest.sample.point.y);
+  }
+
+  return {
+    curve,
+    samples,
+    totalLength,
+    roadHalfWidth: ROAD_HALF_WIDTH,
+    barrierHalfWidth: BARRIER_HALF_WIDTH,
+    finishSampleIdx,
+    checkpoints,
+    gridSlots,
+    finishLine: { x: finishX, z: finishZ },
+    terrainGeo,
+    asphaltGeo,
+    shoulderGeo,
+    setStartLights() {},
+    getNearestSample,
+    getGroundHeightAt,
+    getTrackSurfaceGeometryData() {
+      return {
+        roadPos: asphaltGeo.attributes.position.array,
+        roadIdx: asphaltGeo.index.array,
+        vergePos: shoulderGeo.attributes.position.array,
+        vergeIdx: shoulderGeo.index.array,
+        terrainPos: terrainGeo.attributes.position.array,
+        terrainIdx: terrainGeo.index.array,
+      };
+    },
+  };
+}
+
+/**
+ * Generates the complete Grand Prix circuit, PBR terrain, instanced barriers/kerbs/tyre walls,
+ * 5-bulb Start/Finish timing gantry, pit complex, ordered checkpoint sectors, and AI spline data.
+ */
+export function createCircuit(scene, pbrTextures = null) {
+  const group = new THREE.Group();
+  scene.add(group);
+
+  const core = buildCircuitCoreData();
+  const {
+    samples,
+    terrainGeo,
+    asphaltGeo,
+    shoulderGeo,
+    gridSlots,
+    finishLine,
+  } = core;
+  const finishX = finishLine.x;
+  const finishZ = finishLine.z;
+
   // 1. Undulating PBR Terrain
-  group.add(buildTerrainMesh(samples, pbrTextures));
+  group.add(buildTerrainMesh(terrainGeo, pbrTextures));
 
   // 2. Main PBR Racing Tarmac Ribbon + Markings Overlay Ribbon
-  const asphaltGeo = buildTrackRibbon(samples, ROAD_HALF_WIDTH, 0.01);
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.asphalt?.map || null,
     normalMap: pbrTextures?.asphalt?.normalMap || null,
@@ -755,26 +874,18 @@ export function createCircuit(scene, pbrTextures = null) {
   }
   group.add(gantry);
 
-  // FIA Grid Boxes & Spawn Slots (6 cars staggered behind start line facing +X: yaw = +PI/2)
+  // FIA Grid Boxes visual markings matching core.gridSlots
   const gridMarkMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
-  const gridSlots = [];
-  for (let i = 0; i < 6; i += 1) {
-    const row = Math.floor(i / 2);
-    const col = i % 2 === 0 ? -1 : 1;
-    const gx = 30 - row * 10.5 - (i % 2) * 3.8;
-    const gz = finishZ + col * 2.65;
-    gridSlots.push({ x: gx, y: 0.02, z: gz, yaw: Math.PI / 2 });
-
-    // U-shaped FIA grid box marker on tarmac
+  for (const slot of gridSlots) {
     const lineF = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 2.1), gridMarkMat);
     lineF.rotation.x = -Math.PI / 2;
-    lineF.position.set(gx + 2.35, 0.032, gz);
+    lineF.position.set(slot.x + 2.35, 0.032, slot.z);
     group.add(lineF);
 
     for (const sgn of [-1, 1]) {
       const side = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.16), gridMarkMat);
       side.rotation.x = -Math.PI / 2;
-      side.position.set(gx + 1.65, 0.032, gz + sgn * 1.0);
+      side.position.set(slot.x + 1.65, 0.032, slot.z + sgn * 1.0);
       group.add(side);
     }
   }
@@ -833,78 +944,13 @@ export function createCircuit(scene, pbrTextures = null) {
   // Instanced Multi-Species Trees
   buildInstancedTrees(group, samples);
 
-  // Build ordered checkpoint gates around the circuit (6 sectors starting at finish line)
-  const finishSampleIdx = samples.reduce((best, s, idx) => {
-    const d = Math.hypot(s.point.x - finishX, s.point.z - finishZ);
-    const bestD = Math.hypot(samples[best].point.x - finishX, samples[best].point.z - finishZ);
-    return d < bestD ? idx : best;
-  }, 0);
-
-  const checkpoints = [];
-  const cpCount = 6;
-  for (let k = 0; k < cpCount; k += 1) {
-    const sIdx = (finishSampleIdx + Math.floor((k / cpCount) * samples.length)) % samples.length;
-    const s = samples[sIdx];
-    checkpoints.push({
-      index: k,
-      sampleIndex: sIdx,
-      point: s.point.clone(),
-      tangent: s.flatTangent.clone(),
-      right: s.right.clone(),
-      halfWidth: BARRIER_HALF_WIDTH + 1.5,
-    });
-  }
-
   return {
-    curve,
-    samples,
-    totalLength,
-    roadHalfWidth: ROAD_HALF_WIDTH,
-    barrierHalfWidth: BARRIER_HALF_WIDTH,
-    finishSampleIdx,
-    checkpoints,
-    gridSlots,
-    finishLine: { x: finishX, z: finishZ },
+    ...core,
     startLightMats,
     setStartLights(countLit) {
       for (let i = 0; i < startLightMats.length; i += 1) {
         startLightMats[i].emissiveIntensity = i < countLit ? 4.5 : 0.0;
       }
-    },
-    getNearestSample(x, z, hintIndex = -1) {
-      let bestIdx = 0;
-      let bestD2 = Infinity;
-      if (hintIndex >= 0) {
-        for (let offset = -24; offset <= 24; offset += 1) {
-          const idx = (hintIndex + offset + samples.length) % samples.length;
-          const p = samples[idx].point;
-          const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
-          if (d2 < bestD2) {
-            bestD2 = d2;
-            bestIdx = idx;
-          }
-        }
-        if (bestD2 < 24 * 24) {
-          return { index: bestIdx, sample: samples[bestIdx], distSq: bestD2 };
-        }
-      }
-      for (let i = 0; i < samples.length; i += 1) {
-        const p = samples[i].point;
-        const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          bestIdx = i;
-        }
-      }
-      return { index: bestIdx, sample: samples[bestIdx], distSq: bestD2 };
-    },
-    getTrackSurfaceGeometryData() {
-      // Returns merged flat Float32 vertices & Uint32 indices for Rapier Trimesh ground + walls
-      const roadPos = asphaltGeo.attributes.position.array;
-      const roadIdx = asphaltGeo.index.array;
-      const vergePos = shoulderGeo.attributes.position.array;
-      const vergeIdx = shoulderGeo.index.array;
-      return { roadPos, roadIdx, vergePos, vergeIdx };
     },
   };
 }

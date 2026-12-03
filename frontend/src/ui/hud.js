@@ -1,4 +1,5 @@
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
+import { computeTrackMapBounds, renderTrackMap } from './trackMap.js';
 
 export function formatRaceTime(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '--:--.--';
@@ -18,6 +19,7 @@ export class GameHUD {
     this.selectedLaps = 3;
     this.selectedQuality = 'high';
     this.fpsVisible = false;
+    this.fullMapVisible = false;
     this.minimapBounds = null;
     this.toastTimer = 0;
 
@@ -71,6 +73,7 @@ export class GameHUD {
           </div>
         </div>
         <div class="top-status">
+          <button id="btn-tc" class="chip-btn" type="button">TC ON</button>
           <button id="btn-mute" class="chip-btn" type="button">AUDIO ON</button>
           <span id="quality-chip" class="status-chip">HIGH</span>
           <span id="cam-chip" class="status-chip">CHASE CAM</span>
@@ -156,6 +159,10 @@ export class GameHUD {
               <div id="hud-lap" class="telemetry-value">1 / 3</div>
             </div>
             <div class="telemetry-card">
+              <span class="telemetry-label">SECTOR CP</span>
+              <div id="hud-cp" class="telemetry-value">0 / 6</div>
+            </div>
+            <div class="telemetry-card">
               <span class="telemetry-label">LAP TIME</span>
               <div id="hud-time" class="telemetry-value">00:00.00</div>
             </div>
@@ -163,8 +170,19 @@ export class GameHUD {
           <div id="leaderboard-card" class="leaderboard-card"></div>
         </div>
 
-        <div class="minimap-wrap">
-          <canvas id="minimap-canvas" width="292" height="240"></canvas>
+        <div id="minimap-wrap" class="minimap-wrap" title="Click or press TAB for Full Track Map">
+          <canvas id="minimap-canvas" width="312" height="256"></canvas>
+          <span class="minimap-hint">TAB • FULL MAP</span>
+        </div>
+
+        <div id="fullmap-overlay" class="fullmap-overlay hidden">
+          <div class="fullmap-card">
+            <div class="fullmap-header">
+              <h3>APEX INTERNATIONAL CIRCUIT — LIVE TRACK MAP</h3>
+              <button id="btn-close-fullmap" class="chip-btn" type="button">CLOSE (TAB)</button>
+            </div>
+            <canvas id="fullmap-canvas" width="760" height="520"></canvas>
+          </div>
         </div>
 
         <div id="countdown-banner" class="countdown-banner hidden">
@@ -192,6 +210,8 @@ export class GameHUD {
           <span><kbd>SPACE</kbd> DRIFT</span>
           <span><kbd>SHIFT</kbd> BOOST</span>
           <span><kbd>C</kbd> CAM</span>
+          <span><kbd>T</kbd> TC</span>
+          <span><kbd>TAB</kbd> MAP</span>
           <span><kbd>R</kbd> RESET</span>
           <span><kbd>ESC</kbd> PAUSE</span>
         </div>
@@ -285,8 +305,19 @@ export class GameHUD {
       btn.addEventListener('click', () => handleQualitySelect(btn.dataset.pauseQual));
     });
 
+    document.getElementById('btn-tc')?.addEventListener('click', () => {
+      this.callbacks.onTractionToggle?.();
+    });
+
     document.getElementById('btn-mute')?.addEventListener('click', () => {
       this.callbacks.onMuteToggle?.();
+    });
+
+    document.getElementById('minimap-wrap')?.addEventListener('click', () => {
+      this.toggleFullMap();
+    });
+    document.getElementById('btn-close-fullmap')?.addEventListener('click', () => {
+      this.toggleFullMap(false);
     });
 
     document.getElementById('btn-start-race')?.addEventListener('click', () => {
@@ -331,6 +362,16 @@ export class GameHUD {
   setMuteLabel(muted) {
     const btn = document.getElementById('btn-mute');
     if (btn) btn.textContent = muted ? 'AUDIO OFF' : 'AUDIO ON';
+  }
+
+  setTractionLabel(enabled) {
+    const btn = document.getElementById('btn-tc');
+    if (btn) btn.textContent = enabled ? 'TC ON' : 'TC OFF';
+  }
+
+  toggleFullMap(forceState) {
+    this.fullMapVisible = forceState !== undefined ? Boolean(forceState) : !this.fullMapVisible;
+    document.getElementById('fullmap-overlay')?.classList.toggle('hidden', !this.fullMapVisible);
   }
 
   setCameraLabel(label) {
@@ -392,15 +433,7 @@ export class GameHUD {
     this.showScreen('results');
   }
 
-  updateRaceTelemetry({
-    dt,
-    standings,
-    playerRacer,
-    totalLaps,
-    lapElapsedMs,
-    countdown,
-    circuit,
-  }) {
+  updateRaceTelemetry(snapshot, circuit, dt) {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
@@ -409,107 +442,67 @@ export class GameHUD {
     }
 
     const cdEl = document.getElementById('countdown-banner');
-    if (countdown) {
+    if (snapshot.countdown) {
       cdEl?.classList.remove('hidden');
-      document.getElementById('countdown-num').textContent = countdown.text;
-      document.getElementById('countdown-sub').textContent = countdown.sub;
+      document.getElementById('countdown-num').textContent = snapshot.countdown.text;
+      document.getElementById('countdown-sub').textContent = snapshot.countdown.sub;
     } else {
       cdEl?.classList.add('hidden');
     }
 
-    if (!playerRacer) return;
-    const v = playerRacer.vehicle;
+    document.getElementById('hud-pos').textContent = `${snapshot.playerPosition} / ${snapshot.totalCars}`;
+    document.getElementById('hud-lap').textContent = `${snapshot.playerLap} / ${snapshot.totalLaps}`;
+    document.getElementById('hud-cp').textContent = `${snapshot.playerCheckpoint} / ${snapshot.totalCheckpoints}`;
+    document.getElementById('hud-time').textContent = formatRaceTime(snapshot.lapTimerMs);
 
-    document.getElementById('hud-pos').textContent = `${playerRacer.rank} / ${standings.length}`;
-    document.getElementById('hud-lap').textContent = `${playerRacer.lap} / ${totalLaps}`;
-    document.getElementById('hud-time').textContent = formatRaceTime(lapElapsedMs);
+    const playerRacer = snapshot.playerRacer;
+    if (playerRacer?.vehicle) {
+      const v = playerRacer.vehicle;
+      const velMs = Number.isFinite(v.actualSpeedMs) ? v.actualSpeedMs : Math.abs(v.speedMs);
+      const kmh = Math.round(velMs * 3.6);
+      document.getElementById('hud-speed').textContent = String(kmh);
+      document.getElementById('hud-gear').textContent = String(v.gear ?? 1);
 
-    const kmh = Math.round(Math.abs(v.speedMs) * 3.6);
-    document.getElementById('hud-speed').textContent = String(kmh);
-    document.getElementById('hud-gear').textContent = String(v.gear);
+      const rpmPct = Math.min(100, Math.max(8, (v.rpm / (v.spec.redlineRpm || 8500)) * 100));
+      document.getElementById('hud-rpm-fill').style.width = `${rpmPct.toFixed(1)}%`;
+      document.getElementById('hud-nitro-fill').style.width = `${Math.max(0, v.nitro).toFixed(1)}%`;
+    }
 
-    const rpmPct = Math.min(100, Math.max(8, (v.rpm / (v.spec.redlineRpm || 8500)) * 100));
-    document.getElementById('hud-rpm-fill').style.width = `${rpmPct.toFixed(1)}%`;
-    document.getElementById('hud-nitro-fill').style.width = `${Math.max(0, v.nitro).toFixed(1)}%`;
-
-    document.getElementById('wrong-way-banner')?.classList.toggle('hidden', !playerRacer.wrongWay);
+    document.getElementById('wrong-way-banner')?.classList.toggle('hidden', !snapshot.playerWrongWay);
 
     const lbEl = document.getElementById('leaderboard-card');
     if (lbEl) {
-      lbEl.innerHTML = standings
-        .map(
-          (r) => `
-        <div class="lb-row ${r.isPlayer ? 'player' : ''}">
-          <span>P${r.rank} ${r.name}</span>
-          <span>L${r.lap}</span>
-        </div>`
-        )
+      lbEl.innerHTML = snapshot.standings
+        .map((r) => {
+          const hex = `#${(Number(r.paintHex) || 0xe11d48).toString(16).padStart(6, '0')}`;
+          return `
+            <div class="lb-row ${r.isPlayer ? 'player' : ''}">
+              <span><i class="lb-swatch" style="background:${hex}"></i>P${r.rank} ${r.name}</span>
+              <span>L${r.lap}</span>
+            </div>`;
+        })
         .join('');
     }
 
-    this._drawMinimap(circuit, standings);
-  }
-
-  _drawMinimap(circuit, standings) {
-    const canvas = document.getElementById('minimap-canvas');
-    if (!canvas || !circuit) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const samples = circuit.samples;
-    if (!this.minimapBounds) {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (const s of samples) {
-        if (s.point.x < minX) minX = s.point.x;
-        if (s.point.x > maxX) maxX = s.point.x;
-        if (s.point.z < minZ) minZ = s.point.z;
-        if (s.point.z > maxZ) maxZ = s.point.z;
+    if (circuit) {
+      if (!this.minimapBounds) {
+        this.minimapBounds = computeTrackMapBounds(circuit.samples);
       }
-      this.minimapBounds = { minX, maxX, minZ, maxZ };
-    }
-
-    const { minX, maxX, minZ, maxZ } = this.minimapBounds;
-    const pad = 22;
-    const w = canvas.width;
-    const h = canvas.height;
-    const scale = Math.min((w - pad * 2) / Math.max(1, maxX - minX), (h - pad * 2) / Math.max(1, maxZ - minZ));
-    const mapX = (x) => pad + (x - minX) * scale;
-    const mapY = (z) => pad + (z - minZ) * scale;
-
-    ctx.clearRect(0, 0, w, h);
-
-    ctx.beginPath();
-    samples.forEach((s, i) => {
-      const mx = mapX(s.point.x);
-      const my = mapY(s.point.z);
-      if (i === 0) ctx.moveTo(mx, my);
-      else ctx.lineTo(mx, my);
-    });
-    ctx.closePath();
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
-    ctx.lineWidth = 7;
-    ctx.stroke();
-
-    // Draw finish tick
-    const fs = samples[circuit.finishSampleIdx];
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(mapX(fs.point.x) - 3, mapY(fs.point.z) - 6, 6, 12);
-
-    for (const r of standings) {
-      const p = r.vehicle.chassisBody.translation();
-      const px = mapX(p.x);
-      const py = mapY(p.z);
-      ctx.beginPath();
-      ctx.arc(px, py, r.isPlayer ? 7.5 : 5, 0, Math.PI * 2);
-      ctx.fillStyle = r.isPlayer ? '#e11d48' : '#38bdf8';
-      ctx.fill();
-      if (r.isPlayer) {
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
+      renderTrackMap(
+        document.getElementById('minimap-canvas'),
+        circuit,
+        snapshot,
+        this.minimapBounds,
+        { expanded: false }
+      );
+      if (this.fullMapVisible) {
+        renderTrackMap(
+          document.getElementById('fullmap-canvas'),
+          circuit,
+          snapshot,
+          this.minimapBounds,
+          { expanded: true }
+        );
       }
     }
   }

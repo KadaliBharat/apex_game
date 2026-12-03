@@ -43,15 +43,15 @@ export class CameraRig {
     return CAMERA_MODES[this.modeIndex].label;
   }
 
-  snap(car) {
-    this._computeTargets(car, 0, 0, false);
+  snap(car, getGroundHeightAt = null) {
+    this._computeTargets(car, 0, 0, false, getGroundHeightAt);
     this.currentPos.copy(this._desiredPos);
     this.currentLook.copy(this._desiredLook);
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLook);
   }
 
-  _computeTargets(car, speed = 0, steerAngle = 0, boosting = false) {
+  _computeTargets(car, speed = 0, steerAngle = 0, boosting = false, getGroundHeightAt = null) {
     const speedRatio = Math.min(1, Math.abs(speed) / 70);
     const isConcept = car.userData?.spec?.modelFormat === 'glb-carconcept';
 
@@ -81,8 +81,10 @@ export class CameraRig {
     this._desiredPos.copy(car.position).add(this._localOffset);
     this._desiredLook.copy(car.position).add(this._localLook);
 
-    // Prevent camera from dipping below track deck
-    this._desiredPos.y = Math.max(car.position.y + 0.55, this._desiredPos.y);
+    // Prevent chase/bumper cameras from ever clipping below track or hillside terrain
+    const groundY = getGroundHeightAt ? getGroundHeightAt(this._desiredPos.x, this._desiredPos.z) : car.position.y;
+    const minY = this.modeIndex === 0 ? Math.max(car.position.y + 0.65, groundY + 0.95) : car.position.y + 0.55;
+    this._desiredPos.y = Math.max(minY, this._desiredPos.y);
 
     return this.modeIndex === 0
       ? 58 + speedRatio * 10 + (boosting ? 5.5 : 0)
@@ -111,8 +113,8 @@ export class CameraRig {
     }
   }
 
-  update(car, dt, { speed = 0, steerAngle = 0, boosting = false } = {}) {
-    const targetFov = this._computeTargets(car, speed, steerAngle, boosting);
+  update(car, dt, { speed = 0, steerAngle = 0, boosting = false, getGroundHeightAt = null } = {}) {
+    const targetFov = this._computeTargets(car, speed, steerAngle, boosting, getGroundHeightAt);
 
     if (this.modeIndex === 0) {
       const posAlpha = 1 - Math.exp(-9.5 * dt);

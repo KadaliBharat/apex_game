@@ -321,7 +321,15 @@ export function createSportsCar(carId, options = {}) {
  */
 export function updateCarVisual(
   car,
-  { dt = 0.016, speed = 0, steerAngle = 0, accel = 0, braking = false, wheelRotations = null }
+  {
+    dt = 0.016,
+    speed = 0,
+    steerAngle = 0,
+    accel = 0,
+    braking = false,
+    wheelRotations = null,
+    wheelSuspensionOffsets = null,
+  }
 ) {
   const d = car.userData;
   if (!d) return;
@@ -335,6 +343,20 @@ export function updateCarVisual(
     d.spinAngle += spinDelta;
     for (const w of d.spinPivots) {
       w.rotation.x = d.spinAngle;
+    }
+  }
+
+  if (
+    Array.isArray(wheelSuspensionOffsets) &&
+    wheelSuspensionOffsets.length === d.spinPivots.length &&
+    d.wheelRestPositions?.length === d.spinPivots.length
+  ) {
+    for (let i = 0; i < d.spinPivots.length; i += 1) {
+      const knuckle = d.spinPivots[i].parent;
+      const rest = d.wheelRestPositions[i];
+      if (knuckle && rest) {
+        knuckle.position.y = rest.y + wheelSuspensionOffsets[i];
+      }
     }
   }
 

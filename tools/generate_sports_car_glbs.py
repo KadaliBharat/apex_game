@@ -754,8 +754,14 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
         # Rear taillights
         taillights.add_box(side * hw * 0.62, spec["rear_haunch"] * 0.78, -hz + 0.04, 0.48, 0.06, 0.07, ry=-side * 0.12)
 
-    # Full-width LED tail light strip
+    # Full-width LED tail light strip + center F1 diffuser rain beacon
     taillights.add_box(0.0, spec["rear_haunch"] * 0.78, -hz + 0.04, hw * 1.25, 0.028, 0.06)
+    taillights.add_box(0.0, 0.21, -hz - 0.01, 0.09, 0.065, 0.04)
+
+    # Carbon hood cooling louvers & front bumper aero canards
+    for side in (-1.0, 1.0):
+        carbon.add_box(side * 0.34, spec["hood_h"] * 0.90, zf + 0.14, 0.26, 0.022, 0.38, rx=-0.16)
+        carbon.add_box(side * (hw * 0.92), 0.28, hz - 0.28, 0.12, 0.022, 0.24, rz=side * 0.25)
 
     # Metallic titanium/chrome exhaust tips (under carbon)
     ex_offsets = [-0.46, -0.34, 0.34, 0.46] if spec["exhausts"] == 4 else [-0.36, 0.36]

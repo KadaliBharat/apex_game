@@ -10,7 +10,7 @@ export class InputController {
 
     this._onKeyDown = (event) => {
       const code = event.code;
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F3'].includes(code)) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'F3', 'Tab'].includes(code)) {
         event.preventDefault();
       }
       if (!event.repeat) {
@@ -19,6 +19,8 @@ export class InputController {
         if (code === 'Digit2') this.handlers.onCameraSelect?.(1);
         if (code === 'Digit3') this.handlers.onCameraSelect?.(2);
         if (code === 'KeyR') this.handlers.onReset?.();
+        if (code === 'KeyT') this.handlers.onTractionToggle?.();
+        if (code === 'Tab') this.handlers.onMapToggle?.();
         if (code === 'Escape' || code === 'KeyP') this.handlers.onPauseToggle?.();
         if (code === 'F3') this.handlers.onFpsToggle?.();
         if (code === 'KeyM') this.handlers.onMuteToggle?.();
