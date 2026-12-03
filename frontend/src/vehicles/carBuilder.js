@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { getCarSpec } from './carSpecs.js';
+import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
 
 const _templateCache = new Map();
 const _gltfLoader = new GLTFLoader();

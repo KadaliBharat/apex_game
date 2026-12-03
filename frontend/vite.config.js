@@ -9,11 +9,12 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    chunkSizeWarningLimit: 900,
+    chunkSizeWarningLimit: 2400,
     rollupOptions: {
       output: {
         manualChunks: {
           three: ['three'],
+          rapier: ['@dimforge/rapier3d-compat'],
         },
       },
     },

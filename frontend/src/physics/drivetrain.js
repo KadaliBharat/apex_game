@@ -21,7 +21,8 @@ export function computeGearAndRpm(speedMs, spec, isBoosting = false) {
   const band = Math.max(8, nextT - prevT);
   const frac = Math.min(1, Math.max(0, (absSpeed - prevT) / band));
 
-  let rpm = 1400 + frac * (spec.redlineRpm - 1800) + (isBoosting ? 450 : 0);
+  const floorRpm = gear === 1 ? 1400 : 5000;
+  let rpm = floorRpm + frac * (spec.redlineRpm - floorRpm) + (isBoosting ? 350 : 0);
   if (absSpeed < 1.0) rpm = 950;
   return {
     gear,
