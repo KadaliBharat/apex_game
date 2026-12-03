@@ -178,6 +178,22 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     }
   };
 
+  const handleResize = () => {
+    const w = canvas.clientWidth || window.innerWidth;
+    const h = Math.max(1, canvas.clientHeight || window.innerHeight);
+    if (Math.abs(camera.aspect - w / h) > 0.001 || canvas.width !== Math.round(w * renderer.getPixelRatio())) {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
+      renderer.setSize(w, h, false);
+    }
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(handleResize);
+    ro.observe(canvas);
+  }
+
   return {
     renderer,
     scene,
@@ -194,13 +210,6 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     updateShadowFocus(x, z) {
       updateSunTarget(x, z);
     },
-    handleResize() {
-      const w = window.innerWidth;
-      const h = Math.max(1, window.innerHeight);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
-      renderer.setSize(w, h, false);
-    },
+    handleResize,
   };
 }

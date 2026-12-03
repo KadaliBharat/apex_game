@@ -17,7 +17,7 @@ export class GameHUD {
     this.root = rootEl;
     this.callbacks = callbacks;
     this.selectedCarId = SPORTS_CARS[0].id;
-    this.selectedColor = PAINT_SWATCHES[0].hex;
+    this.selectedColor = SPORTS_CARS[0].defaultColor;
     this.selectedTrackId = TRACK_PRESETS[0].id;
     this.selectedLaps = 3;
     this.selectedQuality = 'high';
@@ -315,6 +315,9 @@ export class GameHUD {
         btn.classList.add('active');
         const spec = getCarSpec(this.selectedCarId);
         this.selectedColor = spec.defaultColor;
+        this.root.querySelectorAll('[data-color]').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.color) === this.selectedColor);
+        });
         this._syncCarStats(spec);
         this.callbacks.onCarChange?.(this.selectedCarId, this.selectedColor);
       });

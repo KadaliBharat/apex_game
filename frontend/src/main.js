@@ -22,6 +22,10 @@ async function bootstrap() {
   const uiRoot = document.getElementById('ui-root');
   const webglError = document.getElementById('webgl-error');
 
+  const isShowcase = window.location.search.includes('showcase=1');
+  if (isShowcase && uiRoot) {
+    uiRoot.style.display = 'none';
+  }
   const audio = new RaceAudioEngine();
   let engine = null;
   let hud = null;
@@ -186,6 +190,7 @@ async function bootstrap() {
       const mesh = createSportsCar(entry.spec.id, {
         color: entry.color,
         flakeNormalMap,
+        useLod: !entry.isPlayer && !isShowcase,
       });
       mesh.position.set(slot.x, slot.y, slot.z);
       mesh.rotation.y = slot.yaw;
@@ -354,7 +359,17 @@ async function bootstrap() {
 
     if (rState === RACE_STATES.MENU && playerRacer) {
       engine.updateSky(elapsed);
-      cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
+      if (isShowcase) {
+        const fz = circuit.finishLine.z;
+        if (engine.camera.fov !== 48) {
+          engine.camera.fov = 48;
+          engine.camera.updateProjectionMatrix();
+        }
+        engine.camera.position.set(38.0, 4.0, fz - 7.8);
+        engine.camera.lookAt(17.5, 0.8, fz + 0.4);
+      } else {
+        cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
+      }
       engine.renderer.render(engine.scene, engine.camera);
       return;
     }

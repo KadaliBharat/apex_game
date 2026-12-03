@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { SPORTS_CARS, getCarSpec } from './carSpecs.js';
 
 const _templateCache = new Map();
+const _dracoLoader = new DRACOLoader();
+_dracoLoader.setDecoderPath('./draco/');
+
 const _gltfLoader = new GLTFLoader();
+_gltfLoader.setDRACOLoader(_dracoLoader);
 
 let _contactShadowTex = null;
 function getContactShadowTexture() {
@@ -28,10 +33,20 @@ function getContactShadowTexture() {
 }
 
 /**
- * Preloads all unique .glb sports car models once before spawning the 6-car grid.
+ * Preloads all unique Draco-compressed .glb sports car models (LOD0, plus LOD1/LOD2 in browser)
+ * once before spawning the 6-car grid.
  */
 export async function preloadVehicleModels(onProgress) {
-  const uniqueUrls = [...new Set(SPORTS_CARS.map((c) => c.modelUrl))];
+  const includeLods = typeof window !== 'undefined';
+  const urls = [];
+  for (const car of SPORTS_CARS) {
+    urls.push(car.modelUrl);
+    if (includeLods) {
+      if (car.lod1Url) urls.push(car.lod1Url);
+      if (car.lod2Url) urls.push(car.lod2Url);
+    }
+  }
+  const uniqueUrls = [...new Set(urls)];
   let loaded = 0;
 
   await Promise.all(
@@ -51,43 +66,49 @@ export async function preloadVehicleModels(onProgress) {
 
 function isPaintMaterialName(name = '') {
   const n = name.toLowerCase();
-  return n.includes('paint 1') || n === 'paint1' || n.includes('bodypaint');
+  return n.includes('bodypaint') || n.includes('paint 1') || n === 'paint1';
 }
 
 function isBrakeLightMaterialName(name = '') {
   const n = name.toLowerCase();
-  return n.includes('brakelight') || n.includes('taillight');
+  return n.includes('taillight') || n.includes('brakelight');
 }
 
 function isHeadLightMaterialName(name = '') {
   const n = name.toLowerCase();
-  return n.includes('headlight');
+  return n.includes('headlight') || n.includes('emissive');
+}
+
+function isLightLensMaterialName(name = '') {
+  const n = name.toLowerCase();
+  return n.includes('lightlens');
 }
 
 function isGlassMaterialName(name = '') {
   const n = name.toLowerCase();
-  return n.includes('glass');
+  return n.includes('glass') && !n.includes('lens');
 }
+
+const WHEEL_SLOT_CANDIDATES = [
+  ['FrontLeft', 'WheelFrontL'],
+  ['FrontRight', 'WheelFrontR'],
+  ['RearLeft', 'WheelRearL'],
+  ['RearRight', 'WheelRearR'],
+];
 
 /**
  * Wires independent steer knuckles (front wheels), spin hubs (tire + rim),
- * stationary brake calipers/rotors, clearcoat metallic paint, and brake glow materials.
+ * stationary brake calipers/rotors, clearcoat metallic paint, polycarbonate
+ * light lenses, tinted windows, and brake glow materials for one template mesh.
  */
-function configureCarInstance(spec, templateScene, { color, flakeNormalMap }) {
-  const carRoot = new THREE.Group();
-  carRoot.name = `Car_${spec.id}`;
-
+function wireVehicleRig(spec, templateScene, { color, flakeNormalMap }) {
   const bodyPivot = new THREE.Group();
-  carRoot.add(bodyPivot);
-
   const modelRoot = templateScene.clone(true);
   const scale = spec.modelScale || 1.0;
   modelRoot.scale.setScalar(scale);
 
-  // Align ground contact cleanly to Y = 0 if needed
   modelRoot.updateMatrixWorld(true);
   if (spec.modelFormat === 'glb-carconcept') {
-    // CarConcept wheel hubs sit at world Y = 0.3838, radius ~0.3838 -> scaled cleanly
     modelRoot.position.set(0, 0.015 * scale, 0);
   }
   bodyPivot.add(modelRoot);
@@ -112,13 +133,13 @@ function configureCarInstance(spec, templateScene, { color, flakeNormalMap }) {
       if (isPaintMaterialName(mName)) {
         const cloned = new THREE.MeshPhysicalMaterial({
           color: paintColor.clone(),
-          metalness: 0.46,
-          roughness: 0.16,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.045,
+          metalness: spec.paintMetalness ?? 0.42,
+          roughness: spec.paintRoughness ?? 0.15,
+          clearcoat: spec.paintClearcoat ?? 1.0,
+          clearcoatRoughness: 0.04,
           envMapIntensity: 1.45,
           normalMap: flakeNormalMap || null,
-          normalScale: flakeNormalMap ? new THREE.Vector2(0.12, 0.12) : new THREE.Vector2(1, 1),
+          normalScale: flakeNormalMap ? new THREE.Vector2(0.1, 0.1) : new THREE.Vector2(1, 1),
         });
         cloned.name = mName;
         primaryPaintMat = cloned;
@@ -145,6 +166,23 @@ function configureCarInstance(spec, templateScene, { color, flakeNormalMap }) {
         return cloned;
       }
 
+      if (isLightLensMaterialName(mName)) {
+        const cloned = new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(0xeef6ff),
+          metalness: 0.02,
+          roughness: 0.04,
+          transparent: true,
+          opacity: 0.14,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.03,
+          envMapIntensity: 1.8,
+          depthWrite: false,
+        });
+        cloned.name = mName;
+        sharedClonedMats.set(orig.uuid, cloned);
+        return cloned;
+      }
+
       if (isGlassMaterialName(mName)) {
         const cloned = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color(0x0b1522),
@@ -163,9 +201,8 @@ function configureCarInstance(spec, templateScene, { color, flakeNormalMap }) {
         return cloned;
       }
 
-      // Leave other shared textures (tires, interior, rims, carbon) as-is with crisp env boost
       if (orig.isMeshStandardMaterial || orig.isMeshPhysicalMaterial) {
-        orig.envMapIntensity = Math.max(orig.envMapIntensity || 1.0, 1.15);
+        orig.envMapIntensity = Math.max(orig.envMapIntensity || 1.0, 1.35);
       }
       return orig;
     });
@@ -173,59 +210,117 @@ function configureCarInstance(spec, templateScene, { color, flakeNormalMap }) {
     obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
   });
 
-  // Wire up wheel steer pivots + spin hubs cleanly for both GLB hierarchies
   const isConcept = spec.modelFormat === 'glb-carconcept';
   const steerAxis = isConcept ? 'z' : 'y';
-  const wheelNames = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
   const steerPivots = [];
   const spinPivots = [];
+  const spinEntries = [];
   const wheelRestPositions = [];
 
-  for (const wName of wheelNames) {
-    const wheelNode = modelRoot.getObjectByName(wName);
+  for (let wheelIndex = 0; wheelIndex < WHEEL_SLOT_CANDIDATES.length; wheelIndex += 1) {
+    const candidates = WHEEL_SLOT_CANDIDATES[wheelIndex];
+    let wheelNode = null;
+    for (const candidate of candidates) {
+      wheelNode = modelRoot.getObjectByName(candidate);
+      if (wheelNode && wheelNode.parent) break;
+    }
     if (!wheelNode || !wheelNode.parent) continue;
 
-    // Reset any baked showcase wheel turn/spin rotation
-    wheelNode.rotation.set(0, 0, 0);
+    const restPos = wheelNode.position.clone();
+    wheelRestPositions.push(restPos);
 
     const knucklePivot = new THREE.Group();
-    knucklePivot.name = `${wName}_SteerPivot`;
+    knucklePivot.name = `${wheelNode.name}_Knuckle`;
     knucklePivot.position.copy(wheelNode.position);
-    wheelRestPositions.push(knucklePivot.position.clone());
+    knucklePivot.rotation.copy(wheelNode.rotation);
+    knucklePivot.scale.copy(wheelNode.scale);
     wheelNode.parent.add(knucklePivot);
 
     const spinPivot = new THREE.Group();
-    spinPivot.name = `${wName}_SpinPivot`;
+    spinPivot.name = `${wheelNode.name}_Spin`;
     knucklePivot.add(spinPivot);
 
-    // Separate spinning wheel/tire children from non-spinning brake caliper & rotor
     const children = [...wheelNode.children];
     for (const child of children) {
       const cname = (child.name || '').toLowerCase();
-      if (cname.includes('brakepad') || cname.includes('brakedisc')) {
+      if (cname.includes('brakepad') || cname.includes('brakedisc') || cname.includes('caliper')) {
         knucklePivot.add(child);
       } else {
         spinPivot.add(child);
       }
     }
 
-    // Remove the now-empty original wheel node wrapper cleanly
     wheelNode.parent.remove(wheelNode);
 
-    if (wName.startsWith('WheelFront')) {
+    if (wheelIndex < 2) {
       steerPivots.push(knucklePivot);
     }
     spinPivots.push(spinPivot);
+    spinEntries.push({
+      wheelIndex,
+      spinPivot,
+      knucklePivot,
+      restY: restPos.y,
+    });
   }
 
-  // Locate interior steering wheel node for cockpit & chase responsiveness
   const steeringWheel =
     modelRoot.getObjectByName('InteriorSteeringWheel') ||
     modelRoot.getObjectByName('InteriorSteeringWheel01') ||
     null;
   const baseSteeringZ = steeringWheel ? steeringWheel.rotation.z : 0;
 
-  // Soft grounded ambient occlusion shadow card under chassis
+  return {
+    bodyPivot,
+    modelRoot,
+    steerAxis,
+    steerPivots,
+    spinPivots,
+    spinEntries,
+    wheelRestPositions,
+    steeringWheel,
+    baseSteeringZ,
+    primaryPaintMat,
+    brakeLightMats,
+    headlightMat,
+  };
+}
+
+/**
+ * Configures a complete vehicle instance (optionally backed by THREE.LOD for AI cars)
+ * with soft ambient occlusion card and unified visual animation controls.
+ */
+function configureCarInstance(spec, templates, { color, flakeNormalMap }) {
+  const carRoot = new THREE.Group();
+  carRoot.name = `Car_${spec.id}`;
+
+  const rigs = [];
+  if (templates.length > 1) {
+    const lod = new THREE.LOD();
+    const distances = [0, 18, 48];
+    templates.forEach((tpl, idx) => {
+      const rig = wireVehicleRig(spec, tpl, { color, flakeNormalMap });
+      lod.addLevel(rig.bodyPivot, distances[idx] ?? idx * 24);
+      rigs.push(rig);
+    });
+    carRoot.add(lod);
+  } else {
+    const rig = wireVehicleRig(spec, templates[0], { color, flakeNormalMap });
+    carRoot.add(rig.bodyPivot);
+    rigs.push(rig);
+  }
+
+  const bodyPivots = rigs.map((r) => r.bodyPivot);
+  const steerPivots = rigs.flatMap((r) => r.steerPivots);
+  const spinPivots = rigs.flatMap((r) => r.spinPivots);
+  const spinEntries = rigs.flatMap((r) => r.spinEntries);
+  const wheelRestPositions = rigs[0].wheelRestPositions;
+  const steeringWheels = rigs
+    .filter((r) => r.steeringWheel)
+    .map((r) => ({ node: r.steeringWheel, baseZ: r.baseSteeringZ }));
+  const paintMats = rigs.map((r) => r.primaryPaintMat).filter(Boolean);
+  const brakeLightMats = rigs.flatMap((r) => r.brakeLightMats);
+
   const shadowTex = getContactShadowTexture();
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
@@ -243,24 +338,28 @@ function configureCarInstance(spec, templateScene, { color, flakeNormalMap }) {
 
   carRoot.userData = {
     spec,
-    bodyPivot,
-    modelRoot,
+    bodyPivot: bodyPivots[0],
+    bodyPivots,
+    modelRoot: rigs[0].modelRoot,
     steerPivots,
     spinPivots,
+    spinEntries,
     wheelRestPositions,
-    steerAxis,
+    steerAxis: rigs[0].steerAxis,
     wheelRadius: spec.wheelRadius,
-    steeringWheel,
-    baseSteeringZ,
-    paintMat: primaryPaintMat,
+    steeringWheel: steeringWheels[0]?.node || null,
+    steeringWheels,
+    baseSteeringZ: steeringWheels[0]?.baseZ || 0,
+    paintMat: paintMats[0] || null,
+    paintMats,
     brakeLightMats,
-    headlightMat,
+    headlightMat: rigs[0].headlightMat,
     roll: 0,
     pitch: 0,
     spinAngle: 0,
     setPaintColor(hexColor) {
-      if (primaryPaintMat) {
-        primaryPaintMat.color.setHex(hexColor);
+      for (const mat of paintMats) {
+        mat.color.setHex(hexColor);
       }
     },
   };
@@ -276,21 +375,29 @@ function buildFallbackGroup(spec, color) {
   const car = new THREE.Group();
   const bodyPivot = new THREE.Group();
   car.add(bodyPivot);
-  const paintMat = new THREE.MeshPhysicalMaterial({ color: color ?? spec.defaultColor, metalness: 0.45, roughness: 0.18 });
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: color ?? spec.defaultColor,
+    metalness: spec.paintMetalness ?? 0.45,
+    roughness: spec.paintRoughness ?? 0.18,
+  });
   const body = new THREE.Mesh(new THREE.BoxGeometry(spec.width, 0.72, spec.length), paintMat);
   body.position.y = 0.56;
   bodyPivot.add(body);
   car.userData = {
     spec,
     bodyPivot,
+    bodyPivots: [bodyPivot],
     steerPivots: [],
     spinPivots: [],
+    spinEntries: [],
     wheelRestPositions: [],
     steerAxis: 'y',
     wheelRadius: spec.wheelRadius,
     steeringWheel: null,
+    steeringWheels: [],
     baseSteeringZ: 0,
     paintMat,
+    paintMats: [paintMat],
     brakeLightMats: [],
     headlightMat: null,
     roll: 0,
@@ -308,11 +415,18 @@ function buildFallbackGroup(spec, color) {
  */
 export function createSportsCar(carId, options = {}) {
   const spec = getCarSpec(carId);
-  const template = _templateCache.get(spec.modelUrl);
-  if (!template) {
+  const lod0 = _templateCache.get(spec.modelUrl);
+  if (!lod0) {
     return buildFallbackGroup(spec, options.color);
   }
-  return configureCarInstance(spec, template, options);
+  const templates = [lod0];
+  if (options.useLod) {
+    const lod1 = spec.lod1Url ? _templateCache.get(spec.lod1Url) : null;
+    const lod2 = spec.lod2Url ? _templateCache.get(spec.lod2Url) : null;
+    if (lod1) templates.push(lod1);
+    if (lod2) templates.push(lod2);
+  }
+  return configureCarInstance(spec, templates, options);
 }
 
 /**
@@ -334,9 +448,13 @@ export function updateCarVisual(
   const d = car.userData;
   if (!d) return;
 
-  if (Array.isArray(wheelRotations) && wheelRotations.length === d.spinPivots.length) {
-    for (let i = 0; i < d.spinPivots.length; i += 1) {
-      d.spinPivots[i].rotation.x = wheelRotations[i];
+  const entries = d.spinEntries;
+  if (Array.isArray(wheelRotations) && entries?.length) {
+    for (const entry of entries) {
+      const rot = wheelRotations[entry.wheelIndex];
+      if (rot !== undefined) {
+        entry.spinPivot.rotation.x = rot;
+      }
     }
   } else {
     const spinDelta = (speed / Math.max(0.2, d.wheelRadius)) * dt;
@@ -346,16 +464,11 @@ export function updateCarVisual(
     }
   }
 
-  if (
-    Array.isArray(wheelSuspensionOffsets) &&
-    wheelSuspensionOffsets.length === d.spinPivots.length &&
-    d.wheelRestPositions?.length === d.spinPivots.length
-  ) {
-    for (let i = 0; i < d.spinPivots.length; i += 1) {
-      const knuckle = d.spinPivots[i].parent;
-      const rest = d.wheelRestPositions[i];
-      if (knuckle && rest) {
-        knuckle.position.y = rest.y + wheelSuspensionOffsets[i];
+  if (Array.isArray(wheelSuspensionOffsets) && entries?.length) {
+    for (const entry of entries) {
+      const offset = wheelSuspensionOffsets[entry.wheelIndex];
+      if (offset !== undefined) {
+        entry.knucklePivot.position.y = entry.restY + offset;
       }
     }
   }
@@ -368,7 +481,11 @@ export function updateCarVisual(
     }
   }
 
-  if (d.steeringWheel) {
+  if (d.steeringWheels?.length) {
+    for (const sw of d.steeringWheels) {
+      sw.node.rotation.z = sw.baseZ - steerAngle * 2.1;
+    }
+  } else if (d.steeringWheel) {
     d.steeringWheel.rotation.z = d.baseSteeringZ - steerAngle * 2.1;
   }
 
@@ -380,8 +497,12 @@ export function updateCarVisual(
 
   d.roll += (targetRoll - d.roll) * alpha;
   d.pitch += (targetPitch - d.pitch) * alpha;
-  d.bodyPivot.rotation.z = d.roll;
-  d.bodyPivot.rotation.x = d.pitch;
+
+  const bodyPivots = d.bodyPivots || (d.bodyPivot ? [d.bodyPivot] : []);
+  for (const bp of bodyPivots) {
+    bp.rotation.z = d.roll;
+    bp.rotation.x = d.pitch;
+  }
 
   for (const bmat of d.brakeLightMats) {
     bmat.emissiveIntensity = braking ? 4.2 : 0.75;

@@ -533,6 +533,7 @@ body,
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -555,7 +556,7 @@ body,
 }
 
 .center-sector {
-  min-width: 196px;
+  min-width: 218px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -731,7 +732,7 @@ body,
 .hud-bottom-right {
   position: absolute;
   right: 24px;
-  bottom: 24px;
+  bottom: 66px;
 }
 
 .status-card {
@@ -849,7 +850,7 @@ body,
 
 .lap-toast {
   position: absolute;
-  top: 16%;
+  top: 136px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(15, 23, 42, 0.9);
