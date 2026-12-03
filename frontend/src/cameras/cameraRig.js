@@ -92,14 +92,15 @@ export class CameraRig {
   }
 
   updateMenuOrbit(car, time) {
-    const ang = time * 0.32 + 0.65;
-    const rad = 6.2;
+    // Showcase car from open sunlit front-3/4 trackside angle (clear of pit garage shadow)
+    const ang = -0.78 + Math.sin(time * 0.28) * 0.42;
+    const rad = 5.4;
     this._desiredPos.set(
-      car.position.x + Math.sin(ang) * rad,
-      car.position.y + 1.95 + Math.sin(time * 0.5) * 0.18,
-      car.position.z + Math.cos(ang) * rad
+      car.position.x + Math.cos(ang) * rad,
+      car.position.y + 1.62 + Math.sin(time * 0.55) * 0.14,
+      car.position.z + Math.sin(ang) * rad
     );
-    this._desiredLook.set(car.position.x, car.position.y + 0.72, car.position.z);
+    this._desiredLook.set(car.position.x, car.position.y + 0.65, car.position.z);
 
     this.currentPos.lerp(this._desiredPos, 0.08);
     this.currentLook.lerp(this._desiredLook, 0.12);

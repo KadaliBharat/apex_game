@@ -113,7 +113,47 @@ export class RaceAudioEngine {
     osc.stop(now + duration);
   }
 
-  updateEngine({ active = false, rpm = 1000, maxRpm = 8500, throttle = 0, slipRatio = 0 }) {
+  playShiftBlip(upshift = true) {
+    if (!this.ready || this.muted || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(upshift ? 130 : 185, now);
+    osc.frequency.exponentialRampToValueAtTime(upshift ? 72 : 115, now + 0.08);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
+  playCollision(impactStrength = 6) {
+    if (!this.ready || this.muted || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    const amp = Math.min(0.45, Math.max(0.08, impactStrength * 0.025));
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(98, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+    g.gain.setValueAtTime(amp, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  updateEngine({
+    active = false,
+    rpm = 1000,
+    maxRpm = 8500,
+    throttle = 0,
+    slipRatio = 0,
+    inTunnel = false,
+  }) {
     if (!this.ready || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     if (!active) {
@@ -123,11 +163,21 @@ export class RaceAudioEngine {
     }
 
     const rpmNorm = Math.min(1, Math.max(0.08, rpm / Math.max(4000, maxRpm)));
-    const baseFreq = 42 + rpmNorm * 142;
+    const baseFreq = 42 + rpmNorm * 146;
     this.oscA.frequency.setTargetAtTime(baseFreq, now, 0.03);
     this.oscB.frequency.setTargetAtTime(baseFreq * 0.502, now, 0.03);
-    this.filter.frequency.setTargetAtTime(220 + rpmNorm * 1350 + Math.abs(throttle) * 320, now, 0.04);
-    this.engineGain.gain.setTargetAtTime(0.24 + Math.abs(throttle) * 0.18, now, 0.04);
+    const tunnelCutoffBoost = inTunnel ? 380 : 0;
+    this.filter.Q.setTargetAtTime(inTunnel ? 6.4 : 2.8, now, 0.1);
+    this.filter.frequency.setTargetAtTime(
+      220 + rpmNorm * 1350 + Math.abs(throttle) * 320 + tunnelCutoffBoost,
+      now,
+      0.04
+    );
+    this.engineGain.gain.setTargetAtTime(
+      (0.24 + Math.abs(throttle) * 0.18) * (inTunnel ? 1.18 : 1.0),
+      now,
+      0.04
+    );
 
     const squeal = Math.min(0.18, Math.max(0, (slipRatio - 0.35) * 0.28));
     this.tireGain.gain.setTargetAtTime(squeal, now, 0.05);

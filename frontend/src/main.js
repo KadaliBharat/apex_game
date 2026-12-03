@@ -26,6 +26,13 @@ async function bootstrap() {
   let engine = null;
   let hud = null;
   let physics = null;
+  let circuit = null;
+  let raceManager = null;
+  let cameraRig = null;
+  let pbrTextures = null;
+  let flakeNormalMap = null;
+  let activeTrackId = 'gp-circuit';
+  let trackSwapToken = 0;
 
   hud = new GameHUD(uiRoot, {
     onCarChange(carId, color) {
@@ -36,6 +43,10 @@ async function bootstrap() {
         playerRacer.paintHex = color;
         playerRacer.mesh.userData?.setPaintColor?.(color);
       }
+    },
+    async onTrackChange(trackId) {
+      if (!engine || !pbrTextures || trackId === activeTrackId) return;
+      await switchTrack(trackId);
     },
     onQualityChange(q) {
       engine?.setQuality(q);
@@ -49,8 +60,11 @@ async function bootstrap() {
       const m = audio.toggleMute();
       hud.setMuteLabel(m);
     },
-    onStartRace({ carId, color, totalLaps }) {
+    async onStartRace({ carId, color, totalLaps, trackId }) {
       audio.unlock();
+      if (trackId && trackId !== activeTrackId) {
+        await switchTrack(trackId);
+      }
       startRace(carId, color, totalLaps);
     },
     onResume() {
@@ -80,12 +94,12 @@ async function bootstrap() {
 
   hud.setLoadingProgress(0.18, 'Loading PBR Circuit Textures...');
   await nextFrame();
-  const pbrTextures = await loadCircuitPBRTextures();
+  pbrTextures = await loadCircuitPBRTextures();
 
   hud.setLoadingProgress(0.38, 'Building Grand Prix Circuit & Scenery...');
   await nextFrame();
-  const circuit = createCircuit(engine.scene, pbrTextures);
-  const flakeNormalMap = createCarPaintFlakeNormalMap(128);
+  circuit = createCircuit(engine.scene, pbrTextures, activeTrackId);
+  flakeNormalMap = createCarPaintFlakeNormalMap(128);
 
   hud.setLoadingProgress(0.55, 'Loading Sports Car GLB Models...');
   await preloadVehicleModels((frac) => {
@@ -96,9 +110,10 @@ async function bootstrap() {
   await nextFrame();
   physics = await createPhysicsWorld(circuit);
   hud.setTractionLabel(physics.getTractionControl());
+  hud.setTrackName(circuit.preset.name);
 
-  const cameraRig = new CameraRig(engine.camera);
-  const raceManager = new RaceManager(circuit, { totalLaps: 3 });
+  cameraRig = new CameraRig(engine.camera);
+  raceManager = new RaceManager(circuit, { totalLaps: 3 });
 
   let racers = [];
   let aiControllers = [];
@@ -106,17 +121,47 @@ async function bootstrap() {
   let lastCountdownMark = null;
   let activeCarId = SPORTS_CARS[0].id;
   let activeColor = SPORTS_CARS[0].defaultColor;
+  let lastPlayerGear = 1;
+  let collisionAudioCooldown = 0;
 
   function clearGrid() {
     for (const r of racers) {
       engine.scene.remove(r.mesh);
-      if (r.vehicle) {
+      if (r.vehicle && physics) {
         physics.removeVehicle(r.vehicle);
       }
     }
     racers = [];
     aiControllers = [];
     playerRacer = null;
+  }
+
+  async function switchTrack(trackId) {
+    const token = ++trackSwapToken;
+    activeTrackId = trackId;
+    clearGrid();
+    if (physics) {
+      physics.destroy();
+      physics = null;
+    }
+    if (circuit) {
+      circuit.dispose?.();
+      circuit = null;
+    }
+    const nextCircuit = createCircuit(engine.scene, pbrTextures, trackId);
+    const nextPhysics = await createPhysicsWorld(nextCircuit);
+    if (token !== trackSwapToken) {
+      nextPhysics.destroy();
+      nextCircuit.dispose?.();
+      return;
+    }
+    circuit = nextCircuit;
+    physics = nextPhysics;
+    raceManager = new RaceManager(circuit, { totalLaps: hud.selectedLaps });
+    hud.minimapBounds = null;
+    hud.setTrackName(circuit.preset.name);
+    hud.setTractionLabel(physics.getTractionControl());
+    buildGrid(hud.selectedCarId, hud.selectedColor);
   }
 
   function buildGrid(carId, paintHex) {
@@ -197,6 +242,8 @@ async function bootstrap() {
     }
 
     lastCountdownMark = null;
+    lastPlayerGear = 1;
+    collisionAudioCooldown = 0;
     hud.toggleFullMap(false);
     raceManager.startCountdown(totalLaps);
     if (playerRacer) {
@@ -289,12 +336,18 @@ async function bootstrap() {
 
     const frameDt = Math.min(0.05, clock.getDelta());
     elapsed += frameDt;
+    if (collisionAudioCooldown > 0) collisionAudioCooldown = Math.max(0, collisionAudioCooldown - frameDt);
     fpsFrames += 1;
     fpsTimer += frameDt;
     if (fpsTimer >= 0.4) {
       hud.updateFps(fpsFrames / fpsTimer);
       fpsFrames = 0;
       fpsTimer = 0;
+    }
+
+    if (!raceManager || !circuit || !physics) {
+      engine.renderer.render(engine.scene, engine.camera);
+      return;
     }
 
     const rState = raceManager.state;
@@ -379,6 +432,7 @@ async function bootstrap() {
       hud.showResults(snapshot.standings);
     }
 
+    let inTunnel = false;
     if (playerRacer) {
       cameraRig.update(playerRacer.mesh, frameDt, {
         speed: playerRacer.vehicle.speedMs,
@@ -388,18 +442,34 @@ async function bootstrap() {
       });
       engine.updateShadowFocus(playerRacer.mesh.position.x, playerRacer.mesh.position.z);
 
+      inTunnel = Boolean(
+        circuit.isPointInTunnel?.(playerRacer.mesh.position.x, playerRacer.mesh.position.z)
+      );
+
+      if (isRacing && playerRacer.vehicle.gear !== lastPlayerGear) {
+        if (playerRacer.vehicle.gear >= 1 && lastPlayerGear >= 1) {
+          audio.playShiftBlip(playerRacer.vehicle.gear > lastPlayerGear);
+        }
+        lastPlayerGear = playerRacer.vehicle.gear;
+      }
+      if (isRacing && playerRacer.vehicle.collisionImpact > 7.0 && collisionAudioCooldown <= 0) {
+        audio.playCollision(playerRacer.vehicle.collisionImpact);
+        collisionAudioCooldown = 0.25;
+      }
+
       audio.updateEngine({
         active: isRacing || rState === RACE_STATES.COUNTDOWN,
         rpm: playerRacer.vehicle.rpm,
         maxRpm: playerRacer.carSpec.redlineRpm,
         throttle: isRacing ? pInput.throttle : pInput.throttle * 0.4,
+        inTunnel,
         slipRatio:
           (Math.abs(playerRacer.vehicle.steerAngle) * Math.abs(playerRacer.vehicle.speedMs)) / 18 +
           (pInput.handbrake && Math.abs(playerRacer.vehicle.speedMs) > 6 ? 0.8 : 0),
       });
     }
 
-    hud.updateRaceTelemetry(snapshot, circuit, frameDt);
+    hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel });
 
     engine.updateSky(elapsed);
     engine.renderer.render(engine.scene, engine.camera);

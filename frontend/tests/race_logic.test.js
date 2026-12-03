@@ -8,6 +8,8 @@ import { SPORTS_CARS, AI_DRIVER_NAMES } from '../src/vehicles/carSpecs.js';
 import { evaluateCheckpointStep } from '../src/race/raceManager.js';
 import { solveAIControls } from '../src/ai/aiSolver.js';
 import { computeGearAndRpm } from '../src/physics/drivetrain.js';
+import { TRACK_PRESETS, buildCircuitCoreData } from '../src/tracks/circuit.js';
+import { MAX_SPEEDO_KMH, computeAnalogDialState } from '../src/ui/speedometer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, '../public');
@@ -115,4 +117,47 @@ test('transmission gear & RPM scale smoothly across speed bands', () => {
 
   const rev = computeGearAndRpm(-8, car, false);
   assert.equal(rev.gear, 'R');
+});
+
+test('all 4 selectable circuits build closed splines, grid slots, and tunnel zones', () => {
+  assert.equal(TRACK_PRESETS.length, 4);
+  for (const preset of TRACK_PRESETS) {
+    const core = buildCircuitCoreData(preset.id);
+    assert.equal(core.trackId, preset.id);
+    assert.equal(core.gridSlots.length, 6);
+    assert.equal(core.checkpoints.length, 6);
+    assert.ok(core.totalLength > 700, `Track ${preset.id} length too short`);
+
+    if (preset.tunnels.length > 0) {
+      assert.equal(core.tunnelSegments.length, preset.tunnels.length);
+      const midIdx = Math.floor(
+        (core.tunnelSegments[0].startIdx + core.tunnelSegments[0].endIdx) / 2
+      );
+      const midPt = core.samples[midIdx].point;
+      assert.equal(
+        core.isPointInTunnel(midPt.x, midPt.z),
+        true,
+        `Track ${preset.id} should detect vehicle inside tunnel midpoint`
+      );
+      assert.equal(
+        core.isPointInTunnel(core.gridSlots[0].x, core.gridSlots[0].z),
+        false,
+        `Track ${preset.id} start grid must remain outside tunnel`
+      );
+    }
+  }
+});
+
+test('analog speedometer dial scales needle angle, digital km/h, and redline state cleanly', () => {
+  const idle = computeAnalogDialState({ speedMs: 0, rpm: 950, redlineRpm: 8500, gear: 1 });
+  const fast = computeAnalogDialState({ speedMs: 60, rpm: 7900, redlineRpm: 8500, gear: 5 });
+  const capped = computeAnalogDialState({ speedMs: 110, rpm: 8500, redlineRpm: 8500, gear: 6 });
+  const reverse = computeAnalogDialState({ speedMs: 5, rpm: 2400, redlineRpm: 8500, gear: 'R' });
+
+  assert.equal(idle.kmh, 0);
+  assert.equal(fast.kmh, 216);
+  assert.ok(fast.needleAngleRad > idle.needleAngleRad);
+  assert.equal(fast.nearRedline, true);
+  assert.equal(capped.kmhClamped, MAX_SPEEDO_KMH);
+  assert.equal(reverse.gearLabel, 'R');
 });

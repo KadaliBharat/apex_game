@@ -11,7 +11,7 @@ const ROAD_HALF_WIDTH = 7.4;
 const BARRIER_HALF_WIDTH = 11.2;
 const SAMPLES_COUNT = 360;
 
-// Closed Grand Prix circuit with undulating ridge elevation (flat front straight & grid at Y=0)
+// Default Grand Prix circuit spline control points (shared Pit/Grid straight at Y=0)
 const CIRCUIT_CONTROL_POINTS = [
   new THREE.Vector3(-42, 0.0, 108),  // Pit straight entry (flat Y=0)
   new THREE.Vector3(38, 0.0, 108),   // Start/Finish & Grid straight (flat Y=0)
@@ -29,6 +29,106 @@ const CIRCUIT_CONTROL_POINTS = [
   new THREE.Vector3(-136, 0.2, 68),  // Final hairpin entry
   new THREE.Vector3(-96, 0.0, 102),  // Final corner onto pit straight
 ];
+
+export const TRACK_PRESETS = [
+  {
+    id: 'gp-circuit',
+    name: 'Apex GP Circuit',
+    shortName: 'GP CIRCUIT',
+    subtitle: 'Grand Prix Ridge',
+    controlPoints: CIRCUIT_CONTROL_POINTS,
+    hillAmplitude: 1.0,
+    treeCount: 260,
+    grassPalette: [0x6ba652, 0x568d41, 0x768572],
+    asphaltTint: 0x565c66,
+    tunnels: [],
+  },
+  {
+    id: 'mountain-forest',
+    name: 'Sierra Alpine Pass',
+    shortName: 'ALPINE PASS',
+    subtitle: 'Mountain Forest & Tunnel',
+    controlPoints: [
+      new THREE.Vector3(-42, 0.0, 108),
+      new THREE.Vector3(38, 0.0, 108),
+      new THREE.Vector3(112, 0.6, 102),
+      new THREE.Vector3(156, 3.2, 58),
+      new THREE.Vector3(110, 6.2, 12),
+      new THREE.Vector3(152, 7.6, -48),
+      new THREE.Vector3(116, 6.4, -122),
+      new THREE.Vector3(36, 3.8, -152),
+      new THREE.Vector3(-34, 4.6, -104),
+      new THREE.Vector3(-98, 5.8, -144),
+      new THREE.Vector3(-156, 3.8, -76),
+      new THREE.Vector3(-118, 1.6, -8),
+      new THREE.Vector3(-148, 0.8, 62),
+      new THREE.Vector3(-96, 0.0, 102),
+    ],
+    hillAmplitude: 1.45,
+    treeCount: 380,
+    grassPalette: [0x4f8e40, 0x3b7131, 0x67756a],
+    asphaltTint: 0x4f5560,
+    tunnels: [[0.48, 0.64]],
+  },
+  {
+    id: 'tunnel-expressway',
+    name: 'Cobalt Tunnel Loop',
+    shortName: 'TUNNELS',
+    subtitle: 'Illuminated Tunnel Circuit',
+    controlPoints: [
+      new THREE.Vector3(-42, 0.0, 108),
+      new THREE.Vector3(38, 0.0, 108),
+      new THREE.Vector3(118, 0.2, 104),
+      new THREE.Vector3(158, 0.8, 46),
+      new THREE.Vector3(144, 1.4, -44),
+      new THREE.Vector3(112, 1.8, -118),
+      new THREE.Vector3(34, 1.6, -142),
+      new THREE.Vector3(-48, 1.4, -138),
+      new THREE.Vector3(-126, 1.2, -106),
+      new THREE.Vector3(-152, 0.8, -32),
+      new THREE.Vector3(-142, 0.4, 58),
+      new THREE.Vector3(-96, 0.0, 102),
+    ],
+    hillAmplitude: 1.25,
+    treeCount: 240,
+    grassPalette: [0x588a4f, 0x487246, 0x6f7c82],
+    asphaltTint: 0x4b515c,
+    tunnels: [
+      [0.24, 0.42],
+      [0.64, 0.82],
+    ],
+  },
+  {
+    id: 'scenic-canyon',
+    name: 'Redrock Canyon Run',
+    shortName: 'CANYON',
+    subtitle: 'Sunlit Scenic Gorge',
+    controlPoints: [
+      new THREE.Vector3(-42, 0.0, 108),
+      new THREE.Vector3(38, 0.0, 108),
+      new THREE.Vector3(108, 0.0, 96),
+      new THREE.Vector3(148, 1.0, 40),
+      new THREE.Vector3(96, 2.4, -6),
+      new THREE.Vector3(138, 3.0, -78),
+      new THREE.Vector3(82, 1.4, -146),
+      new THREE.Vector3(-12, 0.6, -124),
+      new THREE.Vector3(-76, 1.8, -152),
+      new THREE.Vector3(-144, 2.2, -88),
+      new THREE.Vector3(-98, 1.2, -24),
+      new THREE.Vector3(-138, 0.4, 52),
+      new THREE.Vector3(-96, 0.0, 102),
+    ],
+    hillAmplitude: 1.35,
+    treeCount: 180,
+    grassPalette: [0x7e8a4c, 0x936e47, 0xa86445],
+    asphaltTint: 0x5c5b61,
+    tunnels: [[0.52, 0.61]],
+  },
+];
+
+export function getTrackPreset(trackId) {
+  return TRACK_PRESETS.find((t) => t.id === trackId) || TRACK_PRESETS[0];
+}
 
 function seededRand(i, salt = 17) {
   const s = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453123;
@@ -73,7 +173,7 @@ function buildTrackRibbon(samples, halfWidth, yOffset = 0) {
   return geo;
 }
 
-function sampleTerrainHillHeight(x, z, minTrackDist, trackY) {
+function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitude = 1.0) {
   if (minTrackDist <= 15.5) {
     return trackY - 0.05;
   }
@@ -85,7 +185,7 @@ function sampleTerrainHillHeight(x, z, minTrackDist, trackY) {
   const rimLift = Math.min(34, edgeDist * 0.145);
   const ridgeA = Math.sin(x * 0.017 + 0.5) * Math.cos(z * 0.015 - 0.3) * 8.5;
   const ridgeB = Math.sin((x + z) * 0.029) * 3.8 + Math.cos((x - z) * 0.021) * 3.2;
-  const rawHill = Math.max(0.0, rimLift + ridgeA + ridgeB + 2.0);
+  const rawHill = Math.max(0.0, (rimLift + ridgeA + ridgeB + 2.0) * hillAmplitude);
 
   return trackY - 0.05 + smooth * rawHill;
 }
@@ -93,7 +193,7 @@ function sampleTerrainHillHeight(x, z, minTrackDist, trackY) {
 /**
  * Computes undulating terrain BufferGeometry (no DOM dependencies so physics tests can share exact collider).
  */
-function buildTerrainGeometry(samples) {
+function buildTerrainGeometry(samples, preset) {
   const size = 860;
   const segs = 96;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
@@ -102,9 +202,11 @@ function buildTerrainGeometry(samples) {
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
 
-  const grassLow = new THREE.Color(0x567241);
-  const grassMid = new THREE.Color(0x4a6337);
-  const grassRock = new THREE.Color(0x6c6d5c);
+  const [lowHex, midHex, rockHex] = preset?.grassPalette || [0x6ba652, 0x568d41, 0x768572];
+  const hillAmp = preset?.hillAmplitude ?? 1.0;
+  const grassLow = new THREE.Color(lowHex);
+  const grassMid = new THREE.Color(midHex);
+  const grassRock = new THREE.Color(rockHex);
   const tmpColor = new THREE.Color();
 
   for (let i = 0; i < pos.count; i += 1) {
@@ -126,7 +228,7 @@ function buildTerrainGeometry(samples) {
     const minDist = Math.sqrt(bestDistSq);
 
     const inPitComplex = x > -58 && x < 75 && z > 106 && z < 152;
-    const h = inPitComplex ? -0.04 : sampleTerrainHillHeight(x, z, minDist, bestY);
+    const h = inPitComplex ? -0.04 : sampleTerrainHillHeight(x, z, minDist, bestY, hillAmp);
     pos.setY(i, h);
 
     const slopeTint = Math.min(1, Math.max(0, (h - 4) / 22));
@@ -324,13 +426,14 @@ function buildDetailedGrandstand(parent, x, z, rotY, width) {
 /**
  * Instanced multi-species organic trees (Alpine Pine + Broadleaf Oak clusters) with ZERO lollipop spheres.
  */
-function buildInstancedTrees(group, samples) {
+function buildInstancedTrees(group, samples, preset) {
   const validSpots = [];
-  const totalNeeded = 240;
+  const totalNeeded = preset?.treeCount ?? 260;
+  const hillAmp = preset?.hillAmplitude ?? 1.0;
 
-  for (let i = 0; i < totalNeeded * 4 && validSpots.length < totalNeeded; i += 1) {
+  for (let i = 0; i < totalNeeded * 5 && validSpots.length < totalNeeded; i += 1) {
     const ang = seededRand(i, 11) * Math.PI * 2;
-    const rad = 115 + seededRand(i, 23) * 235;
+    const rad = 42 + seededRand(i, 23) * 320;
     const tx = Math.cos(ang) * rad;
     const tz = Math.sin(ang) * rad;
 
@@ -350,9 +453,9 @@ function buildInstancedTrees(group, samples) {
       }
     }
     const minDist = Math.sqrt(minDistSq);
-    if (minDist < 19.5) continue;
+    if (minDist < 22.0) continue;
 
-    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY);
+    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp);
     const scale = 0.8 + seededRand(i, 41) * 0.75;
     const isPine = seededRand(i, 53) > 0.48;
     validSpots.push({ x: tx, y: ty, z: tz, scale, isPine, rot: seededRand(i, 67) * Math.PI * 2 });
@@ -451,10 +554,131 @@ function buildInstancedTrees(group, samples) {
 }
 
 /**
+ * Builds vaulted concrete highway tunnel bores, stone portal headers, ceiling LED strips, and point lighting.
+ */
+function buildTunnels(group, samples, tunnelSegments, pbr) {
+  if (!tunnelSegments?.length) return;
+
+  const innerConcreteMat = new THREE.MeshStandardMaterial({
+    map: pbr?.concrete?.map || null,
+    normalMap: pbr?.concrete?.normalMap || null,
+    color: 0x3b4252,
+    roughness: 0.86,
+    side: THREE.DoubleSide,
+  });
+  const portalMat = new THREE.MeshStandardMaterial({
+    map: pbr?.concrete?.map || null,
+    color: 0x64748b,
+    roughness: 0.78,
+  });
+  const lampStripMat = new THREE.MeshStandardMaterial({
+    color: 0xfff8dc,
+    emissive: 0xffd584,
+    emissiveIntensity: 3.4,
+    roughness: 0.25,
+  });
+
+  const archHalfW = BARRIER_HALF_WIDTH + 0.35;
+  const archHeight = 7.4;
+  const archSegs = 12;
+
+  for (const seg of tunnelSegments) {
+    const startIdx = seg.startIdx;
+    const endIdx = seg.endIdx;
+    const count = endIdx - startIdx + 1;
+    if (count < 4) continue;
+
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let k = 0; k < count; k += 1) {
+      const s = samples[startIdx + k];
+      const vCoord = k * 0.25;
+      for (let a = 0; a <= archSegs; a += 1) {
+        const frac = a / archSegs;
+        const theta = Math.PI * (1 - frac);
+        const lateral = Math.cos(theta) * archHalfW;
+        const height = Math.max(-0.2, Math.sin(theta) * archHeight);
+        positions.push(
+          s.point.x + s.right.x * lateral,
+          s.point.y + height,
+          s.point.z + s.right.z * lateral
+        );
+        uvs.push(frac * 3, vCoord);
+      }
+    }
+
+    const ringCols = archSegs + 1;
+    for (let k = 0; k < count - 1; k += 1) {
+      for (let a = 0; a < archSegs; a += 1) {
+        const i0 = k * ringCols + a;
+        const i1 = i0 + 1;
+        const i2 = i0 + ringCols;
+        const i3 = i2 + 1;
+        indices.push(i0, i2, i1, i1, i2, i3);
+      }
+    }
+
+    const tunnelGeo = new THREE.BufferGeometry();
+    tunnelGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    tunnelGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    tunnelGeo.setIndex(indices);
+    tunnelGeo.computeVertexNormals();
+
+    const shellMesh = new THREE.Mesh(tunnelGeo, innerConcreteMat);
+    shellMesh.castShadow = true;
+    shellMesh.receiveShadow = true;
+    group.add(shellMesh);
+
+    // Portal structural arches at entrance & exit
+    for (const portalIdx of [startIdx, endIdx]) {
+      const ps = samples[portalIdx];
+      const yaw = Math.atan2(ps.flatTangent.x, ps.flatTangent.z);
+      const portal = new THREE.Mesh(
+        new THREE.BoxGeometry(archHalfW * 2.15, 2.2, 2.6),
+        portalMat
+      );
+      portal.position.set(ps.point.x, ps.point.y + archHeight + 0.5, ps.point.z);
+      portal.rotation.y = yaw;
+      portal.castShadow = true;
+      group.add(portal);
+    }
+
+    // Overhead luminaire ceiling fixtures inside bore
+    const lampIndices = [];
+    for (let k = startIdx + 2; k <= endIdx - 2; k += 4) lampIndices.push(k);
+    if (lampIndices.length > 0) {
+      const stripGeo = new THREE.BoxGeometry(0.45, 0.14, 2.8);
+      const stripInst = new THREE.InstancedMesh(stripGeo, lampStripMat, lampIndices.length);
+      const d = new THREE.Object3D();
+      lampIndices.forEach((si, idx) => {
+        const s = samples[si];
+        d.position.set(s.point.x, s.point.y + archHeight - 0.35, s.point.z);
+        d.rotation.set(0, Math.atan2(s.flatTangent.x, s.flatTangent.z), 0);
+        d.updateMatrix();
+        stripInst.setMatrixAt(idx, d.matrix);
+      });
+      group.add(stripInst);
+    }
+
+    // 3 non-shadow PointLights inside bore illuminating car clearcoat & asphalt
+    for (const frac of [0.22, 0.5, 0.78]) {
+      const lIdx = Math.round(startIdx + (endIdx - startIdx) * frac);
+      const ls = samples[lIdx];
+      const ptLight = new THREE.PointLight(0xffdfb0, 48, 48, 1.45);
+      ptLight.position.set(ls.point.x, ls.point.y + archHeight - 1.2, ls.point.z);
+      group.add(ptLight);
+    }
+  }
+}
+
+/**
  * Pure circuit spline, surface geometries, checkpoints & grid slots builder (headless-testable).
  */
-export function buildCircuitCoreData() {
-  const curve = new THREE.CatmullRomCurve3(CIRCUIT_CONTROL_POINTS, true, 'catmullrom', 0.5);
+export function buildCircuitCoreData(trackId = 'gp-circuit') {
+  const preset = getTrackPreset(trackId);
+  const curve = new THREE.CatmullRomCurve3(preset.controlPoints, true, 'catmullrom', 0.5);
   const totalLength = curve.getLength();
   const up = new THREE.Vector3(0, 1, 0);
 
@@ -523,6 +747,26 @@ export function buildCircuitCoreData() {
     });
   }
 
+  const tunnelSegments = (preset.tunnels || []).map(([t0, t1]) => {
+    const startIdx = Math.max(8, Math.floor(t0 * SAMPLES_COUNT));
+    const endIdx = Math.min(SAMPLES_COUNT - 8, Math.floor(t1 * SAMPLES_COUNT));
+    return { startIdx, endIdx };
+  });
+
+  function isPointInTunnel(x, z) {
+    if (!tunnelSegments.length) return false;
+    const r2 = (BARRIER_HALF_WIDTH + 0.8) ** 2;
+    for (const seg of tunnelSegments) {
+      for (let i = seg.startIdx; i <= seg.endIdx; i += 2) {
+        const p = samples[i].point;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        if (dx * dx + dz * dz <= r2) return true;
+      }
+    }
+    return false;
+  }
+
   const gridSlots = [];
   for (let i = 0; i < 6; i += 1) {
     const row = Math.floor(i / 2);
@@ -532,7 +776,7 @@ export function buildCircuitCoreData() {
     gridSlots.push({ x: gx, y: 0.02, z: gz, yaw: Math.PI / 2 });
   }
 
-  const terrainGeo = buildTerrainGeometry(samples);
+  const terrainGeo = buildTerrainGeometry(samples, preset);
   const asphaltGeo = buildTrackRibbon(samples, ROAD_HALF_WIDTH, 0.01);
   // Keep shoulder verge nearly flush (+0.006 vs +0.01) so wheels transition smoothly over road edges
   const shoulderGeo = buildTrackRibbon(samples, BARRIER_HALF_WIDTH, 0.006);
@@ -571,10 +815,12 @@ export function buildCircuitCoreData() {
     if (x > -58 && x < 75 && z > 106 && z < 152) {
       return -0.04;
     }
-    return sampleTerrainHillHeight(x, z, minDist, nearest.sample.point.y);
+    return sampleTerrainHillHeight(x, z, minDist, nearest.sample.point.y, preset.hillAmplitude);
   }
 
   return {
+    trackId: preset.id,
+    preset,
     curve,
     samples,
     totalLength,
@@ -582,6 +828,8 @@ export function buildCircuitCoreData() {
     barrierHalfWidth: BARRIER_HALF_WIDTH,
     finishSampleIdx,
     checkpoints,
+    tunnelSegments,
+    isPointInTunnel,
     gridSlots,
     finishLine: { x: finishX, z: finishZ },
     terrainGeo,
@@ -604,19 +852,21 @@ export function buildCircuitCoreData() {
 }
 
 /**
- * Generates the complete Grand Prix circuit, PBR terrain, instanced barriers/kerbs/tyre walls,
+ * Generates the complete Grand Prix circuit, PBR terrain, tunnels, instanced barriers/kerbs/tyre walls,
  * 5-bulb Start/Finish timing gantry, pit complex, ordered checkpoint sectors, and AI spline data.
  */
-export function createCircuit(scene, pbrTextures = null) {
+export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit') {
   const group = new THREE.Group();
   scene.add(group);
 
-  const core = buildCircuitCoreData();
+  const core = buildCircuitCoreData(trackId);
   const {
+    preset,
     samples,
     terrainGeo,
     asphaltGeo,
     shoulderGeo,
+    tunnelSegments,
     gridSlots,
     finishLine,
   } = core;
@@ -631,10 +881,10 @@ export function createCircuit(scene, pbrTextures = null) {
     map: pbrTextures?.asphalt?.map || null,
     normalMap: pbrTextures?.asphalt?.normalMap || null,
     roughnessMap: pbrTextures?.asphalt?.roughnessMap || null,
-    color: pbrTextures?.asphalt?.map ? 0xc2c8d0 : 0x2f3540,
-    roughness: 0.78,
-    metalness: 0.05,
-    normalScale: new THREE.Vector2(1.2, 1.2),
+    color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933,
+    roughness: 0.65,
+    metalness: 0.08,
+    normalScale: new THREE.Vector2(1.4, 1.4),
   });
   const roadMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
   roadMesh.receiveShadow = true;
@@ -939,16 +1189,30 @@ export function createCircuit(scene, pbrTextures = null) {
   });
   group.add(poleInst, headInst);
 
+  // Vaulted Concrete & Overhead-Lit Tunnels (active on tunnel-expressway, alpine & canyon tracks)
+  buildTunnels(group, samples, tunnelSegments, pbrTextures);
+
   // Instanced Multi-Species Trees
-  buildInstancedTrees(group, samples);
+  buildInstancedTrees(group, samples, preset);
 
   return {
     ...core,
+    group,
     startLightMats,
     setStartLights(countLit) {
       for (let i = 0; i < startLightMats.length; i += 1) {
         startLightMats[i].emissiveIntensity = i < countLit ? 4.5 : 0.0;
       }
+    },
+    dispose() {
+      group.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) m.dispose();
+        }
+      });
+      scene.remove(group);
     },
   };
 }

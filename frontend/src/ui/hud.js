@@ -1,4 +1,6 @@
+import { TRACK_PRESETS } from '../tracks/circuit.js';
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
+import { renderAnalogSpeedometer } from './speedometer.js';
 import { computeTrackMapBounds, renderTrackMap } from './trackMap.js';
 
 export function formatRaceTime(ms) {
@@ -16,6 +18,7 @@ export class GameHUD {
     this.callbacks = callbacks;
     this.selectedCarId = SPORTS_CARS[0].id;
     this.selectedColor = PAINT_SWATCHES[0].hex;
+    this.selectedTrackId = TRACK_PRESETS[0].id;
     this.selectedLaps = 3;
     this.selectedQuality = 'high';
     this.fpsVisible = false;
@@ -129,6 +132,16 @@ export class GameHUD {
             ).join('')}
           </div>
 
+          <span class="section-label">SELECT CIRCUIT</span>
+          <div id="track-grid" class="pill-row track-row">
+            ${TRACK_PRESETS.map(
+              (t) => `
+              <button type="button" class="pill-opt ${t.id === this.selectedTrackId ? 'active' : ''}" data-track-id="${t.id}" title="${t.subtitle}">
+                ${t.shortName}
+              </button>`
+            ).join('')}
+          </div>
+
           <span class="section-label">RACE DISTANCE & GRAPHICS</span>
           <div class="pill-row">
             <button type="button" class="pill-opt active" data-laps="3">3 LAPS</button>
@@ -148,7 +161,37 @@ export class GameHUD {
       </section>
 
       <div id="hud-layer" class="hud-layer hidden">
+        <!-- Section 5 & 6 TOP-LEFT: Circular Analog Speedometer Gauge (0–320 KM/H), Digital Center & Gear/RPM -->
         <div class="hud-top-left">
+          <div class="analog-speedo-card">
+            <canvas id="speedo-canvas" width="224" height="224"></canvas>
+            <div class="speedo-rpm-footer">
+              <div class="rpm-row-head">
+                <span>ENGINE RPM</span>
+                <strong id="hud-rpm-val">1.0k</strong>
+              </div>
+              <div class="rpm-track"><div id="hud-rpm-fill" class="rpm-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 6 TOP-CENTER: Race Timer, Sector Progress Bar, Countdown & Wrong-Way Alert -->
+        <div class="hud-top-center">
+          <div class="telemetry-card center-timer">
+            <span class="telemetry-label">RACE TIME</span>
+            <div id="hud-time" class="telemetry-value">00:00.00</div>
+          </div>
+          <div class="telemetry-card center-sector">
+            <div class="sector-head">
+              <span class="telemetry-label">SECTOR CHECKPOINT</span>
+              <strong id="hud-cp" class="sector-frac">0 / 6</strong>
+            </div>
+            <div class="cp-progress-track"><div id="hud-cp-fill" class="cp-progress-fill"></div></div>
+          </div>
+        </div>
+
+        <!-- Section 6 TOP-RIGHT: Position, Lap Counter & Compact Standings Leaderboard -->
+        <div class="hud-top-right">
           <div class="hud-cards-row">
             <div class="telemetry-card">
               <span class="telemetry-label">POSITION</span>
@@ -158,18 +201,11 @@ export class GameHUD {
               <span class="telemetry-label">LAP</span>
               <div id="hud-lap" class="telemetry-value">1 / 3</div>
             </div>
-            <div class="telemetry-card">
-              <span class="telemetry-label">SECTOR CP</span>
-              <div id="hud-cp" class="telemetry-value">0 / 6</div>
-            </div>
-            <div class="telemetry-card">
-              <span class="telemetry-label">LAP TIME</span>
-              <div id="hud-time" class="telemetry-value">00:00.00</div>
-            </div>
           </div>
           <div id="leaderboard-card" class="leaderboard-card"></div>
         </div>
 
+        <!-- Section 6 BOTTOM-LEFT: Spline-Derived Minimap + Clickable Expandable Map -->
         <div id="minimap-wrap" class="minimap-wrap" title="Click or press TAB for Full Track Map">
           <canvas id="minimap-canvas" width="312" height="256"></canvas>
           <span class="minimap-hint">TAB • FULL MAP</span>
@@ -178,7 +214,7 @@ export class GameHUD {
         <div id="fullmap-overlay" class="fullmap-overlay hidden">
           <div class="fullmap-card">
             <div class="fullmap-header">
-              <h3>APEX INTERNATIONAL CIRCUIT — LIVE TRACK MAP</h3>
+              <h3 id="fullmap-title">APEX INTERNATIONAL CIRCUIT — LIVE TRACK MAP</h3>
               <button id="btn-close-fullmap" class="chip-btn" type="button">CLOSE (TAB)</button>
             </div>
             <canvas id="fullmap-canvas" width="760" height="520"></canvas>
@@ -193,14 +229,21 @@ export class GameHUD {
         <div id="wrong-way-banner" class="wrong-way-banner hidden">WRONG WAY — TURN AROUND</div>
         <div id="lap-toast" class="lap-toast hidden"></div>
 
+        <!-- Section 6 BOTTOM-RIGHT: Nitro Boost, Traction Control & Surface/Driving Warnings -->
         <div class="hud-bottom-right">
-          <div class="tach-card">
-            <div class="tach-row">
-              <div><span id="hud-speed" class="speed-num">0</span><span class="speed-unit">KM/H</span></div>
-              <div id="hud-gear" class="gear-badge">1</div>
+          <div class="status-card">
+            <div class="status-card-head">
+              <span>NITRO BOOST</span>
+              <strong id="hud-nitro-pct">100%</strong>
             </div>
-            <div class="rpm-track"><div id="hud-rpm-fill" class="rpm-fill"></div></div>
             <div class="nitro-track"><div id="hud-nitro-fill" class="nitro-fill"></div></div>
+            <div class="status-pills-row">
+              <span id="hud-tc-badge" class="status-pill active-cyan">TC ON</span>
+              <span id="hud-pill-brake" class="status-pill">BRAKE</span>
+              <span id="hud-pill-drift" class="status-pill">DRIFT</span>
+              <span id="hud-pill-offroad" class="status-pill">OFF-TRACK</span>
+              <span id="hud-pill-tunnel" class="status-pill hidden">TUNNEL</span>
+            </div>
           </div>
         </div>
 
@@ -278,6 +321,15 @@ export class GameHUD {
         this.root.querySelectorAll('[data-color]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         this.callbacks.onColorChange?.(this.selectedColor);
+      });
+    });
+
+    this.root.querySelectorAll('[data-track-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedTrackId = btn.dataset.trackId;
+        this.root.querySelectorAll('[data-track-id]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.callbacks.onTrackChange?.(this.selectedTrackId);
       });
     });
 
@@ -367,6 +419,18 @@ export class GameHUD {
   setTractionLabel(enabled) {
     const btn = document.getElementById('btn-tc');
     if (btn) btn.textContent = enabled ? 'TC ON' : 'TC OFF';
+    const badge = document.getElementById('hud-tc-badge');
+    if (badge) {
+      badge.textContent = enabled ? 'TC ON' : 'TC OFF';
+      badge.className = `status-pill ${enabled ? 'active-cyan' : 'active-amber'}`;
+    }
+  }
+
+  setTrackName(trackName) {
+    const fmTitle = document.getElementById('fullmap-title');
+    if (fmTitle) fmTitle.textContent = `${trackName.toUpperCase()} — LIVE TRACK MAP`;
+    const eyebrow = this.root.querySelector('.intro-eyebrow');
+    if (eyebrow) eyebrow.textContent = `${trackName.toUpperCase()} • 6 CARS`;
   }
 
   toggleFullMap(forceState) {
@@ -433,7 +497,7 @@ export class GameHUD {
     this.showScreen('results');
   }
 
-  updateRaceTelemetry(snapshot, circuit, dt) {
+  updateRaceTelemetry(snapshot, circuit, dt, { inTunnel = false } = {}) {
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
@@ -455,17 +519,41 @@ export class GameHUD {
     document.getElementById('hud-cp').textContent = `${snapshot.playerCheckpoint} / ${snapshot.totalCheckpoints}`;
     document.getElementById('hud-time').textContent = formatRaceTime(snapshot.lapTimerMs);
 
+    const cpPct = snapshot.totalCheckpoints
+      ? Math.min(100, Math.round((snapshot.playerCheckpoint / snapshot.totalCheckpoints) * 100))
+      : 0;
+    const cpFillEl = document.getElementById('hud-cp-fill');
+    if (cpFillEl) cpFillEl.style.width = `${cpPct}%`;
+
     const playerRacer = snapshot.playerRacer;
     if (playerRacer?.vehicle) {
       const v = playerRacer.vehicle;
       const velMs = Number.isFinite(v.actualSpeedMs) ? v.actualSpeedMs : Math.abs(v.speedMs);
-      const kmh = Math.round(velMs * 3.6);
-      document.getElementById('hud-speed').textContent = String(kmh);
-      document.getElementById('hud-gear').textContent = String(v.gear ?? 1);
+      renderAnalogSpeedometer(document.getElementById('speedo-canvas'), {
+        speedMs: velMs,
+        rpm: v.rpm,
+        redlineRpm: v.spec.redlineRpm || 8500,
+        gear: v.gear ?? 1,
+      });
 
       const rpmPct = Math.min(100, Math.max(8, (v.rpm / (v.spec.redlineRpm || 8500)) * 100));
       document.getElementById('hud-rpm-fill').style.width = `${rpmPct.toFixed(1)}%`;
-      document.getElementById('hud-nitro-fill').style.width = `${Math.max(0, v.nitro).toFixed(1)}%`;
+      const rpmValEl = document.getElementById('hud-rpm-val');
+      if (rpmValEl) rpmValEl.textContent = `${((v.rpm || 950) / 1000).toFixed(1)}k`;
+
+      const nitroPct = Math.max(0, Math.min(100, v.nitro ?? 100));
+      document.getElementById('hud-nitro-fill').style.width = `${nitroPct.toFixed(1)}%`;
+      const nitroPctEl = document.getElementById('hud-nitro-pct');
+      if (nitroPctEl) nitroPctEl.textContent = `${Math.round(nitroPct)}%`;
+
+      document.getElementById('hud-pill-brake')?.classList.toggle('active-red', Boolean(v.braking));
+      document.getElementById('hud-pill-drift')?.classList.toggle('active-amber', Boolean(v.drifting));
+      document.getElementById('hud-pill-offroad')?.classList.toggle('active-red', Boolean(v.offTrack));
+      const tunnelPill = document.getElementById('hud-pill-tunnel');
+      if (tunnelPill) {
+        tunnelPill.classList.toggle('hidden', !inTunnel);
+        tunnelPill.classList.toggle('active-cyan', inTunnel);
+      }
     }
 
     document.getElementById('wrong-way-banner')?.classList.toggle('hidden', !snapshot.playerWrongWay);

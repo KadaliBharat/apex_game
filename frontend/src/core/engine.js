@@ -102,9 +102,9 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   hemiLight.position.set(0, 140, 0);
   scene.add(hemiLight);
 
-  // Afternoon sun aligned with qwantani_afternoon_puresky warm golden key light
-  const sunDir = new THREE.Vector3(0.52, 0.48, 0.44).normalize();
-  const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.75);
+  // Illuminated south-east afternoon sun casting crisp reflections without shadowing pit starting grid
+  const sunDir = new THREE.Vector3(0.54, 0.62, -0.38).normalize();
+  const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.85);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
   sunLight.shadow.camera.near = 12;

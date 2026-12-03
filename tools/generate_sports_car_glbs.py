@@ -31,7 +31,10 @@ def clamp(v: float, lo: float, hi: float) -> float:
 
 
 def smoothstep(edge0: float, edge1: float, x: float) -> float:
-    t = clamp((x - edge0) / max(1e-6, edge1 - edge0), 0.0, 1.0)
+    span = edge1 - edge0
+    if abs(span) < 1e-6:
+        return 0.0
+    t = clamp((x - edge0) / span, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -337,6 +340,63 @@ class MeshData:
                         # outward is -X: (+Z) x (+Y) = -X -> center, s+1, s
                         self.indices.extend((center_idx, center_idx + 1 + s + 1, center_idx + 1 + s))
 
+    def add_annular_barrel_x(
+        self,
+        cx: float,
+        cy: float,
+        cz: float,
+        outer_r: float,
+        inner_r: float,
+        width: float,
+        segs: int = 32,
+    ):
+        """Builds an open hollow tubular ring/barrel around the X axis with beveled faces."""
+        hw = width * 0.5
+        # Profile stations along ring perimeter: inner-left -> outer-left -> outer-right -> inner-right -> inner-left
+        ring_prof = [
+            (-hw * 0.92, inner_r),
+            (-hw, outer_r),
+            (hw, outer_r),
+            (hw * 0.92, inner_r),
+            (-hw * 0.92, inner_r),
+        ]
+        grid: List[List[Tuple[float, float, float]]] = []
+        uvg: List[List[Tuple[float, float]]] = []
+        for idx_p, (dx, rad) in enumerate(ring_prof):
+            u = idx_p / (len(ring_prof) - 1)
+            row = []
+            uv_row = []
+            for s in range(segs + 1):
+                v = s / segs
+                ang = v * math.pi * 2.0
+                row.append((cx + dx, cy + math.cos(ang) * rad, cz + math.sin(ang) * rad))
+                uv_row.append((u, v))
+            grid.append(row)
+            uvg.append(uv_row)
+        self.add_grid(grid, uvg, flip=True)
+
+    def add_cylinder_z(
+        self,
+        cx: float,
+        cy: float,
+        cz: float,
+        radius: float,
+        length: float,
+        segs: int = 16,
+    ):
+        """Creates a smooth open-ended pipe segment oriented along Z (exhaust tips)."""
+        hl = length * 0.5
+        grid: List[List[Tuple[float, float, float]]] = []
+        for r in range(3):
+            z = cz + ((r / 2.0) - 0.5) * length
+            rad = radius * (0.86 if r == 0 else 1.0)
+            row = []
+            for s in range(segs + 1):
+                ang = (s / segs) * math.pi * 2.0
+                row.append((cx + math.cos(ang) * rad, cy + math.sin(ang) * rad, z))
+            grid.append(row)
+        self.add_grid(grid, flip=False)
+
 
 # ---------------------------------------------------------------------------
 # Parametric sports car coachwork generator
@@ -462,7 +522,7 @@ CAR_BLUEPRINTS: Dict[str, dict] = {
 
 def arch_relief(z: float, z_axle: float, r_wheel: float) -> float:
     dz = abs(z - z_axle)
-    cut_r = r_wheel + 0.09
+    cut_r = r_wheel + 0.085
     if dz >= cut_r:
         return 0.0
     arch_h = math.sqrt(max(0.0, cut_r * cut_r - dz * dz))
@@ -488,61 +548,61 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
     steering = MeshData("InteriorSteeringWheel")
 
     # 1. Lower sculpted aero shell (centerline spline from chin splitter -> hood -> belt -> tail)
-    n_u = 48
+    n_u = 56
     # Cross-section stations from bottom rocker (s=0) -> fender flare -> shoulder -> top centerline (s=1)
-    n_s = 16
+    n_s = 18
+
+    def eval_body_profile(u: float, z: float, cap_scale: float) -> Tuple[float, float, float, float]:
+        taper_f = 1.0 - 0.16 * pow(smoothstep(0.56, 1.0, u), 1.38)
+        taper_r = 1.0 - 0.10 * pow(smoothstep(0.24, 0.0, u), 1.25)
+        coke = 1.0 - 0.055 * math.exp(-((u - 0.50) / 0.16) ** 2)
+        haunch_bump = 0.055 * math.exp(-((z - zr) / 0.58) ** 2) + 0.03 * math.exp(
+            -((z - zf) / 0.52) ** 2
+        )
+        w_local = (hw * taper_f * taper_r * coke + haunch_bump) * cap_scale
+
+        if u >= 0.72:
+            top_y = mix(spec["hood_h"], 0.36, smoothstep(0.72, 1.0, u) ** 1.35)
+        elif u >= 0.35:
+            top_y = mix(spec["belt_h"], spec["hood_h"], smoothstep(0.35, 0.72, u))
+        else:
+            top_y = mix(spec["rear_haunch"], spec["belt_h"], smoothstep(0.0, 0.35, u))
+
+        fender_crest = top_y + 0.068 * math.exp(-((z - zf) / 0.54) ** 2) + 0.035 * math.exp(
+            -((z - zr) / 0.58) ** 2
+        )
+        if spec["filename"] == "aerox-lmp.glb" and u > 0.50:
+            top_y -= 0.06 * smoothstep(0.50, 0.92, u)
+            fender_crest += 0.22 * smoothstep(0.50, 0.92, u)
+        elif spec["filename"] == "titan-cup.glb" and 0.58 < u < 0.88:
+            top_y += 0.055 * math.sin(smoothstep(0.58, 0.88, u) * math.pi)
+        ground_clr = 0.13 + (0.035 if u < 0.12 else 0.0)
+        return w_local, top_y, fender_crest, ground_clr
+
+    track_x = hw - ww * 0.56
+    inner_wall_x = max(0.24, track_x - ww * 0.54 - 0.04)
+
     for side in (1.0, -1.0):
         grid: List[List[Tuple[float, float, float]]] = []
         uvg: List[List[Tuple[float, float]]] = []
         for iu in range(n_u):
-            # iu=0 tapers rear face cleanly to x=0 centerline; iu=n_u-1 tapers front nose to x=0 centerline
+            # Progressive dome cap tapering at extreme rear & front (no sharp kinks)
             if iu == 0:
                 u = 0.0
-                z = -hz - 0.04
+                z = -hz - 0.03
                 cap_scale = 0.0
             elif iu == n_u - 1:
                 u = 1.0
-                z = hz + 0.05
+                z = hz + 0.04
                 cap_scale = 0.0
             else:
                 u = (iu - 1) / (n_u - 3)
                 z = mix(-hz, hz, u)
-                # Subtle longitudinal bumper bow at extreme front & rear
-                cap_scale = 1.0
-                if iu == 1:
-                    z -= 0.02
-                    cap_scale = 0.72
-                elif iu == n_u - 2:
-                    z += 0.025
-                    cap_scale = 0.68
+                rear_dome = smoothstep(0.0, 0.065, u)
+                front_dome = smoothstep(1.0, 0.935, u)
+                cap_scale = mix(0.42, 1.0, min(rear_dome, front_dome))
 
-            # Width taper at nose and tail
-            taper_f = 1.0 - 0.17 * pow(smoothstep(0.55, 1.0, u), 1.4)
-            taper_r = 1.0 - 0.11 * pow(smoothstep(0.24, 0.0, u), 1.3)
-            coke = 1.0 - 0.055 * math.exp(-((u - 0.50) / 0.16) ** 2)
-            haunch_bump = 0.055 * math.exp(-((z - zr) / 0.58) ** 2) + 0.03 * math.exp(
-                -((z - zf) / 0.52) ** 2
-            )
-            w_local = (hw * taper_f * taper_r * coke + haunch_bump) * cap_scale
-
-            # Deck height along car
-            nose_drop = 0.44 + 0.25 * math.sin(smoothstep(0.55, 1.0, u) * math.pi * 0.5)
-            if u >= 0.72:
-                top_y = mix(spec["hood_h"], 0.36, smoothstep(0.72, 1.0, u) ** 1.35)
-            elif u >= 0.35:
-                top_y = mix(spec["belt_h"], spec["hood_h"], smoothstep(0.35, 0.72, u))
-            else:
-                top_y = mix(spec["rear_haunch"], spec["belt_h"], smoothstep(0.0, 0.35, u))
-
-            # Subtle LMP center low-nose dip or Titan hood bulge
-            fender_crest = top_y + 0.065 * math.exp(-((z - zf) / 0.56) ** 2)
-            if spec["filename"] == "aerox-lmp.glb" and u > 0.55:
-                top_y -= 0.11 * smoothstep(0.55, 0.92, u)
-                fender_crest += 0.13 * smoothstep(0.55, 0.95, u)
-            elif spec["filename"] == "titan-cup.glb" and 0.58 < u < 0.88:
-                top_y += 0.055 * math.sin(smoothstep(0.58, 0.88, u) * math.pi)
-
-            ground_clr = 0.13 + (0.04 if u < 0.12 else 0.0)
+            w_local, top_y, fender_crest, ground_clr = eval_body_profile(u, z, cap_scale)
             arch = max(arch_relief(z, zf, rw), arch_relief(z, zr, rw))
 
             row: List[Tuple[float, float, float]] = []
@@ -550,162 +610,189 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
             for is_ in range(n_s):
                 s = is_ / (n_s - 1)
                 if s < 0.20:
-                    # Undersill tuck-in
                     t = s / 0.20
-                    x_mag = mix(w_local * 0.72, w_local * 0.97, t)
-                    y = mix(ground_clr, ground_clr + 0.12, t)
+                    x_mag = mix(w_local * 0.70, w_local * 0.96, t)
+                    y = mix(ground_clr, ground_clr + 0.11, t)
                 elif s < 0.58:
-                    # Sculpted lower flank + wheel arch lip flare
                     t = (s - 0.20) / 0.38
-                    x_mag = mix(w_local * 0.97, w_local * 1.02 * math.sin(mix(1.15, 1.48, t)), t)
-                    # Carve side air-intake waist indentation mid-door
-                    intake = 0.07 * math.exp(-((u - 0.34) / 0.10) ** 2) * math.sin(t * math.pi)
+                    x_mag = mix(w_local * 0.96, w_local * 1.02 * math.sin(mix(1.16, 1.48, t)), t)
+                    intake = 0.075 * math.exp(-((u - 0.35) / 0.11) ** 2) * math.sin(t * math.pi)
                     x_mag -= intake
-                    y = mix(ground_clr + 0.12, top_y * 0.86, t)
+                    y = mix(ground_clr + 0.11, max(top_y * 0.87, fender_crest * 0.88), t)
                 elif s < 0.80:
-                    # Shoulder / Fender crest roll-over
                     t = (s - 0.58) / 0.22
                     x_mag = mix(w_local * 1.00, w_local * 0.66, t)
-                    y = mix(top_y * 0.86, mix(fender_crest, top_y, t * 0.55), t)
+                    y = mix(max(top_y * 0.87, fender_crest * 0.88), mix(fender_crest, top_y, t * 0.55), t)
                 else:
-                    # Hood / Engine decklid center crown
                     t = (s - 0.80) / 0.20
                     x_mag = mix(w_local * 0.66, 0.0, t)
-                    y = mix(mix(fender_crest, top_y, 0.55), top_y + 0.025, t)
+                    y = mix(mix(fender_crest, top_y, 0.55), top_y + 0.024, t)
 
-                # Apply circular wheel-well arch cutaway cleanly along lower side
-                if arch > ground_clr and s < 0.55:
-                    t_arch = smoothstep(0.55, 0.0, s)
-                    min_arch_y = arch + 0.02
+                # Clean circular wheel-arch cutaway strictly lifting all outer fender vertices clear of tire
+                if arch > ground_clr and s <= 0.84 and x_mag > inner_wall_x:
+                    min_arch_y = arch + 0.028
                     if y < min_arch_y:
-                        y = mix(y, min_arch_y, t_arch)
-                        if s < 0.22 and cap_scale > 0.5:
-                            x_mag = max(0.0, x_mag - 0.09)
+                        y = min_arch_y
+                        if s < 0.16 and cap_scale > 0.5:
+                            fold = 1.0 - (s / 0.16)
+                            x_mag = max(inner_wall_x, x_mag - 0.055 * fold)
 
                 row.append((side * x_mag, y, z))
                 uv_row.append((u * 2.0, s))
             grid.append(row)
             uvg.append(uv_row)
 
-        # For side=+1 (+X), +Z x +Y = -X (inward), so flip=True makes outward +X!
         paint.add_grid(grid, uvg, flip=(side > 0))
 
-        # Inner dark wheel well liners & undertray floor so you never see through arches
+        # Recessed wheel-well liners: strictly inboard of tire + curved upper arch shell above tire
         for z_ax in (zf, zr):
-            carbon.add_box(side * (hw - ww * 0.48), rw + 0.02, z_ax, ww + 0.08, rw * 1.75, rw * 2.1)
+            # Inner carbon bulkhead wall (strictly |x| <= inner_wall_x so wheels are 100% unobstructed)
+            carbon.add_box(
+                side * (inner_wall_x * 0.52),
+                rw + 0.06,
+                z_ax,
+                inner_wall_x * 0.88,
+                rw * 1.55,
+                rw * 2.02,
+            )
+            # Upper hemispherical fender well liner arching OVER the tire top only
+            arch_grid: List[List[Tuple[float, float, float]]] = []
+            r_liner = rw + 0.055
+            for ix in range(3):
+                xr = mix(inner_wall_x * 0.86, hw * 0.90, ix / 2.0) * side
+                a_row = []
+                for ia in range(11):
+                    ang = mix(0.10, math.pi - 0.10, ia / 10.0)
+                    a_row.append((xr, rw + math.sin(ang) * r_liner, z_ax + math.cos(ang) * r_liner))
+                arch_grid.append(a_row)
+            carbon.add_grid(arch_grid, flip=(side < 0))
 
-    # Underbody flat floor
-    carbon.add_box(0.0, 0.125, 0.0, hw * 1.56, 0.04, L * 0.88)
+    # Underbody flat floor strictly within wheel wells
+    carbon.add_box(0.0, 0.125, 0.0, inner_wall_x * 1.92, 0.04, L * 0.88)
 
-    # 2. Front aero carbon splitter & rear sculpted diffuser w/ vertical strakes
-    carbon.add_box(0.0, 0.105, hz - 0.02, hw * 1.92, 0.045, 0.36)
-    carbon.add_box(0.0, 0.17, -hz + 0.06, hw * 1.66, 0.13, 0.34)
-    for fx in (-0.54, -0.22, 0.22, 0.54):
-        carbon.add_box(fx, 0.19, -hz + 0.02, 0.035, 0.17, 0.38)
-    # Carbon side skirts
+    # 2. Front aero carbon splitter & rear sculpted diffuser w/ vertical strakes (cleanly within tapered width)
+    carbon.add_box(0.0, 0.115, hz - 0.11, hw * 1.72, 0.04, 0.32)
+    carbon.add_box(0.0, 0.165, -hz + 0.12, hw * 1.44, 0.11, 0.28)
+    for fx in (-0.45, -0.17, 0.17, 0.45):
+        carbon.add_box(fx, 0.185, -hz + 0.09, 0.032, 0.145, 0.30)
+    # Carbon side skirts strictly between wheel arches
     for side in (-1.0, 1.0):
-        carbon.add_box(side * (hw * 0.94), 0.12, 0.0, 0.11, 0.055, spec["wheel_base"] - rw * 2.1)
+        carbon.add_box(side * (hw * 0.88), 0.125, 0.0, 0.085, 0.045, spec["wheel_base"] - rw * 2.38)
 
-    # 3. Recessed front honeycomb grille + side vents + taillight fascia
-    grille.add_box(0.0, 0.30, hz - 0.03, hw * 1.18, 0.20, 0.08)
+    # 3. Recessed front honeycomb grille + side vents + inset rear mesh fascia
+    grille.add_box(0.0, 0.30, hz - 0.08, hw * 1.12, 0.18, 0.06)
     for side in (-1.0, 1.0):
-        grille.add_box(side * hw * 0.68, 0.31, hz - 0.10, 0.32, 0.16, 0.08, ry=side * 0.22)
-    carbon.add_box(0.0, spec["rear_haunch"] * 0.62, -hz + 0.06, hw * 1.64, 0.26, 0.10)
+        grille.add_box(side * hw * 0.62, 0.30, hz - 0.16, 0.28, 0.14, 0.06, ry=side * 0.24)
+    grille.add_box(0.0, spec["rear_haunch"] * 0.62, -hz + 0.09, hw * 1.32, 0.20, 0.06)
 
-    # 4. Curved Greenhouse Canopy (Glass wraparound + painted A/B/C pillars + roof skin)
+    # 4. Curved Greenhouse Canopy (flush painted A/B/C pillars + windshield & side glazing)
     cab_c = spec["cabin_center"]
     cab_half = spec["cabin_len"] * 0.5
     roof_h = spec["roof_h"]
     belt = spec["belt_h"]
-    cab_w = hw * (0.64 if spec["filename"] == "aerox-lmp.glb" else 0.72)
+    cab_w = hw * (0.66 if spec["filename"] == "aerox-lmp.glb" else 0.74)
 
     if not spec["open_top"]:
-        # Glass cockpit shell across longitudinal stations (curved dome cross-section)
-        g_u = 18
+        g_u = 20
         g_s = 13
         g_grid = []
+        edge_pts_l: List[Tuple[float, float, float]] = []
+        edge_pts_r: List[Tuple[float, float, float]] = []
         for iu in range(g_u):
-            t = iu / (g_u - 1)  # 0 = rear base of glass, 1 = front base of windshield
+            t = iu / (g_u - 1)  # 0 = rear base of glass, 1 = front windshield cowl
             z = mix(cab_c - cab_half, cab_c + cab_half, t)
-            # Crown height profile: steep swept windshield, fastback rear glass
             dome = math.sin(math.pi * pow(t, 0.78))
-            y_base = mix(spec["rear_haunch"] - 0.03, spec["hood_h"] - 0.02, t)
-            y_top = mix(y_base + 0.02, roof_h, smoothstep(0.0, 0.48, dome))
-            w_row = cab_w * mix(0.95, 0.78, smoothstep(0.1, 0.6, dome))
+            y_base = mix(spec["rear_haunch"] - 0.055, spec["hood_h"] - 0.045, t)
+            y_top = mix(y_base + 0.03, roof_h, smoothstep(0.0, 0.48, dome))
+            w_row = cab_w * mix(0.96, 0.80, smoothstep(0.08, 0.58, dome))
             row = []
             for is_ in range(g_s):
-                s = is_ / (g_s - 1)  # -1 .. +1 across cabin width
-                sn = (s - 0.5) * 2.0
-                x = sn * w_row * (1.0 - 0.18 * sn * sn)
-                # Double-bubble subtle central roof dip + tumblehome arc
-                arch_y = math.sqrt(max(0.0, 1.0 - sn * sn * 0.85))
-                y = mix(y_base - 0.03, y_top, arch_y)
+                sn = ((is_ / (g_s - 1)) - 0.5) * 2.0
+                x = sn * w_row * (1.0 - 0.16 * sn * sn)
+                arch_y = math.sqrt(max(0.0, 1.0 - sn * sn * 0.84))
+                y = mix(y_base, y_top, arch_y)
                 row.append((x, y, z))
             g_grid.append(row)
+            edge_pts_r.append(row[0])
+            edge_pts_l.append(row[-1])
         glass.add_grid(g_grid, flip=False)
 
-        # Painted Roof cap panel & sculpted A-pillars + flying C-pillar buttresses
-        r_u = 10
-        r_s = 9
+        # Painted Roof panel seamlessly matching canopy curvature (t in [0.18 .. 0.65])
+        r_u = 11
+        r_s = 11
         r_grid = []
         for iu in range(r_u):
-            t = iu / (r_u - 1)
-            z = mix(cab_c - cab_half * 0.55, cab_c + cab_half * 0.28, t)
-            y_c = mix(roof_h - 0.06, roof_h + 0.015, math.sin(t * math.pi))
+            t = mix(0.18, 0.64, iu / (r_u - 1))
+            z = mix(cab_c - cab_half, cab_c + cab_half, t)
+            dome = math.sin(math.pi * pow(t, 0.78))
+            y_base = mix(spec["rear_haunch"] - 0.055, spec["hood_h"] - 0.045, t)
+            y_top = mix(y_base + 0.03, roof_h, smoothstep(0.0, 0.48, dome))
+            w_row = cab_w * mix(0.96, 0.80, smoothstep(0.08, 0.58, dome))
             row = []
             for is_ in range(r_s):
-                sn = ((is_ / (r_s - 1)) - 0.5) * 2.0
-                x = sn * cab_w * 0.76
-                y = y_c - 0.045 * (sn * sn)
+                sn = mix(-0.88, 0.88, is_ / (r_s - 1))
+                x = sn * w_row * (1.0 - 0.16 * sn * sn)
+                arch_y = math.sqrt(max(0.0, 1.0 - sn * sn * 0.84))
+                y = mix(y_base, y_top, arch_y) + 0.008
                 row.append((x, y, z))
             r_grid.append(row)
         paint.add_grid(r_grid, flip=False)
 
-        # Crisp A-pillar & C-pillar frames
-        for side in (-1.0, 1.0):
-            carbon.add_box(
-                side * cab_w * 0.84,
-                (belt + roof_h) * 0.5,
-                cab_c + cab_half * 0.58,
-                0.055,
-                0.055,
-                cab_half * 0.92,
-                rx=0.44,
-                ry=-side * 0.14,
-            )
-            paint.add_box(
-                side * cab_w * 0.82,
-                (spec["rear_haunch"] + roof_h) * 0.5,
-                cab_c - cab_half * 0.62,
-                0.08,
-                0.07,
-                cab_half * 0.95,
-                rx=-0.34,
-                ry=side * 0.12,
-            )
+        # Continuous flush curved A-pillar -> cantrail -> fastback C-pillar strips extruded along canopy edges
+        for side, edge_pts in ((-1.0, edge_pts_r), (1.0, edge_pts_l)):
+            p_grid: List[List[Tuple[float, float, float]]] = []
+            for iu in range(g_u):
+                t = iu / (g_u - 1)
+                ex, ey, ez = edge_pts[iu]
+                dome = math.sin(math.pi * pow(t, 0.78))
+                # Wider swept fastback C-pillar at rear (t < 0.25), sleek A-pillar at front
+                pillar_in = mix(0.16, 0.055, smoothstep(0.15, 0.85, t))
+                y_top = mix(ey + 0.03, roof_h, smoothstep(0.0, 0.48, dome))
+                p_grid.append(
+                    [
+                        (ex - side * pillar_in, ey + 0.015, ez),
+                        (ex, ey + 0.014, ez),
+                        (ex + side * 0.025, ey - 0.015, ez),
+                        (ex + side * 0.018, ey - 0.055, ez),
+                    ]
+                )
+            paint.add_grid(p_grid, flip=(side < 0))
 
         if spec["shark_fin"]:
-            carbon.add_box(0.0, roof_h - 0.03, cab_c - 0.95, 0.035, 0.30, 1.45)
+            carbon.add_box(0.0, roof_h - 0.03, cab_c - 0.90, 0.032, 0.26, 1.32)
         if spec["filename"] == "kuro-rs.glb":
-            carbon.add_box(0.0, roof_h + 0.04, cab_c - 0.06, 0.24, 0.08, 0.55)
+            carbon.add_box(0.0, roof_h + 0.035, cab_c - 0.06, 0.22, 0.065, 0.50)
     else:
         # Open-top spyder low wraparound windshield + twin roll hoops behind seats
         g_grid = []
-        for iu in range(8):
-            t = iu / 7.0
+        edge_pts_l = []
+        edge_pts_r = []
+        for iu in range(10):
+            t = iu / 9.0
             z = mix(cab_c + 0.22, cab_c + cab_half * 0.92, t)
-            y_b = mix(belt, spec["hood_h"] - 0.01, t)
-            y_t = mix(roof_h, y_b + 0.02, t ** 1.2)
+            y_b = mix(belt - 0.04, spec["hood_h"] - 0.04, t)
+            y_t = mix(roof_h, y_b + 0.02, t ** 1.15)
             row = []
             for is_ in range(11):
                 sn = ((is_ / 10.0) - 0.5) * 2.0
-                row.append((sn * cab_w * 0.88, mix(y_b, y_t, max(0.0, 1.0 - sn * sn)), z))
+                row.append((sn * cab_w * 0.86, mix(y_b, y_t, max(0.0, 1.0 - sn * sn)), z))
             g_grid.append(row)
+            edge_pts_r.append(row[0])
+            edge_pts_l.append(row[-1])
         glass.add_grid(g_grid, flip=False)
-        for side in (-1.0, 1.0):
-            # Roll-over hoop behind seat
-            carbon.add_box(side * 0.34, belt + 0.18, cab_c - 0.58, 0.28, 0.22, 0.10)
-            paint.add_box(side * 0.34, belt + 0.07, cab_c - 0.88, 0.34, 0.16, 0.62, rx=-0.16)
+        for side, edge_pts in ((-1.0, edge_pts_r), (1.0, edge_pts_l)):
+            p_grid = []
+            for ex, ey, ez in edge_pts:
+                p_grid.append(
+                    [
+                        (ex - side * 0.045, ey + 0.012, ez),
+                        (ex + side * 0.018, ey + 0.010, ez),
+                        (ex + side * 0.015, ey - 0.035, ez),
+                    ]
+                )
+            carbon.add_grid(p_grid, flip=(side < 0))
+            carbon.add_box(side * 0.34, belt + 0.16, cab_c - 0.56, 0.24, 0.20, 0.09)
+            paint.add_box(side * 0.34, belt + 0.06, cab_c - 0.86, 0.32, 0.14, 0.58, rx=-0.16)
 
     # 5. Interior cockpit: tub, twin bucket seats, dashboard, and separate SteeringWheel node
     interior.add_box(0.0, 0.22, cab_c, cab_w * 1.4, 0.08, spec["cabin_len"] * 0.9)
@@ -737,51 +824,81 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
 
     # 6. Sleek sculpted LED Headlights & Taillight blades + Side Mirrors + Exhausts + Rear Wing
     for side in (-1.0, 1.0):
-        # Swept recessed headlight clusters
+        # Swept recessed multi-segment headlight blades wrapped into front fender
         headlights.add_box(
-            side * hw * 0.68,
-            spec["hood_h"] * 0.77,
-            hz - 0.24,
-            0.34,
-            0.085,
-            0.22,
-            rx=0.22,
-            ry=side * 0.28,
+            side * hw * 0.60,
+            spec["hood_h"] * 0.76,
+            hz - 0.25,
+            0.30,
+            0.065,
+            0.20,
+            rx=0.26,
+            ry=side * 0.30,
         )
-        # Sculpted door mirrors on carbon stalks
-        carbon.add_box(side * (hw * 0.92), belt + 0.05, cab_c + 0.38, 0.18, 0.035, 0.055, rz=side * 0.28)
-        paint.add_box(side * (hw * 1.03), belt + 0.09, cab_c + 0.35, 0.20, 0.085, 0.14, ry=-side * 0.15)
-        # Rear taillights
-        taillights.add_box(side * hw * 0.62, spec["rear_haunch"] * 0.78, -hz + 0.04, 0.48, 0.06, 0.07, ry=-side * 0.12)
+        # Sculpted door mirrors on aero carbon stalks
+        carbon.add_box(side * (hw * 0.84), belt + 0.04, cab_c + 0.36, 0.16, 0.032, 0.05, rz=side * 0.28)
+        paint.add_box(side * (hw * 0.96), belt + 0.08, cab_c + 0.34, 0.18, 0.075, 0.13, ry=-side * 0.15)
+        # Tapered rear LED taillight blades flush inside rear quarter
+        taillights.add_box(
+            side * hw * 0.46,
+            spec["rear_haunch"] * 0.78,
+            -hz + 0.065,
+            0.38,
+            0.052,
+            0.06,
+            ry=-side * 0.18,
+        )
 
-    # Full-width LED tail light strip + center F1 diffuser rain beacon
-    taillights.add_box(0.0, spec["rear_haunch"] * 0.78, -hz + 0.04, hw * 1.25, 0.028, 0.06)
-    taillights.add_box(0.0, 0.21, -hz - 0.01, 0.09, 0.065, 0.04)
+    # Full-width recessed OLED tail light blade + center F1 diffuser rain beacon
+    taillights.add_box(0.0, spec["rear_haunch"] * 0.78, -hz + 0.055, hw * 0.96, 0.024, 0.05)
+    taillights.add_box(0.0, 0.21, -hz + 0.01, 0.085, 0.06, 0.04)
 
-    # Carbon hood cooling louvers & front bumper aero canards
+    # Carbon hood cooling louvers & recessed bumper aero canards
     for side in (-1.0, 1.0):
-        carbon.add_box(side * 0.34, spec["hood_h"] * 0.90, zf + 0.14, 0.26, 0.022, 0.38, rx=-0.16)
-        carbon.add_box(side * (hw * 0.92), 0.28, hz - 0.28, 0.12, 0.022, 0.24, rz=side * 0.25)
+        carbon.add_box(side * 0.32, spec["hood_h"] * 0.89, zf + 0.14, 0.24, 0.020, 0.36, rx=-0.16)
+        carbon.add_box(side * (hw * 0.86), 0.27, hz - 0.28, 0.10, 0.018, 0.20, rz=side * 0.25)
 
-    # Metallic titanium/chrome exhaust tips (under carbon)
-    ex_offsets = [-0.46, -0.34, 0.34, 0.46] if spec["exhausts"] == 4 else [-0.36, 0.36]
+    # Circular dark titanium exhaust tips
+    ex_offsets = [-0.42, -0.30, 0.30, 0.42] if spec["exhausts"] == 4 else [-0.34, 0.34]
     for ex in ex_offsets:
-        carbon.add_box(ex, 0.23, -hz + 0.02, 0.09, 0.09, 0.16)
+        carbon.add_cylinder_z(ex, 0.23, -hz + 0.03, 0.045, 0.16, segs=16)
 
-    # Rear Spoiler / Wing styles
+    # Rear Spoiler / Sculpted Cambered GT Wing
     wt = spec["wing_type"]
     rear_deck_y = spec["rear_haunch"]
     if wt == "lip":
-        carbon.add_box(0.0, rear_deck_y + 0.04, -hz + 0.14, hw * 1.72, 0.045, 0.20, rx=-0.22)
+        carbon.add_box(0.0, rear_deck_y + 0.035, -hz + 0.15, hw * 1.48, 0.04, 0.18, rx=-0.22)
     else:
-        wing_h = rear_deck_y + (0.28 if wt == "gt-tall" else 0.19)
-        wing_w = hw * (1.96 if wt in ("gt-swan", "gt-tall") else 1.80)
-        carbon.add_box(0.0, wing_h, -hz + 0.18, wing_w, 0.045, 0.30, rx=-0.11)
+        wing_h = rear_deck_y + (0.26 if wt == "gt-tall" else 0.18)
+        wing_w = hw * (1.76 if wt in ("gt-swan", "gt-tall") else 1.64)
+        # Sculpted cambered airfoil chord
+        w_grid: List[List[Tuple[float, float, float]]] = []
+        for ix in range(13):
+            sx = ((ix / 12.0) - 0.5) * 2.0
+            wx = sx * (wing_w * 0.5)
+            sweep_z = -0.04 * (sx * sx)
+            dihedral_y = 0.018 * (sx * sx)
+            w_row = []
+            for ic in range(7):
+                a = (ic / 6.0) * math.pi * 2.0
+                cz = -hz + 0.18 + math.cos(a) * 0.145 + sweep_z
+                cy = wing_h + math.sin(a) * 0.018 + (0.016 * (1.0 - math.cos(a))) + dihedral_y
+                w_row.append((wx, cy, cz))
+            w_grid.append(w_row)
+        carbon.add_grid(w_grid, flip=True)
         for side in (-1.0, 1.0):
-            # Airfoil endplates
-            paint.add_box(side * wing_w * 0.50, wing_h - 0.02, -hz + 0.18, 0.032, 0.24, 0.38)
-            # Wing stanchions
-            carbon.add_box(side * 0.46, (rear_deck_y + wing_h) * 0.5, -hz + 0.22, 0.035, wing_h - rear_deck_y + 0.04, 0.14)
+            # Clean tapered airfoil endplates
+            paint.add_box(side * wing_w * 0.50, wing_h, -hz + 0.16, 0.028, 0.19, 0.34)
+            # Swept wing stanchions anchored onto decklid
+            carbon.add_box(
+                side * 0.42,
+                (rear_deck_y + wing_h) * 0.5,
+                -hz + 0.24,
+                0.032,
+                wing_h - rear_deck_y + 0.04,
+                0.13,
+                rx=0.14,
+            )
 
     return {
         "paint": paint,
@@ -797,17 +914,16 @@ def build_body_meshes(spec: dict) -> Dict[str, MeshData]:
 
 def build_wheel_meshes(rw: float, ww: float) -> Tuple[MeshData, MeshData, MeshData, MeshData]:
     """
-    Creates centered Tire, 10-spoke Forged Rim, Ventilated BrakeDisc, and Caliper meshes at (0,0,0).
+    Creates hollow Tire, 10-spoke Forged Rim with open barrel, Ventilated BrakeDisc, and Caliper meshes.
     """
     tire = MeshData("Tire")
     rim = MeshData("Rim")
     disc = MeshData("BrakeDisc")
     caliper = MeshData("BrakeCaliper")
 
-    rim_r = rw * 0.68
+    rim_r = rw * 0.69
 
     def tire_profile(u: float) -> float:
-        # Rounded racing slick/tread shoulder profile across tire width
         d = abs(u - 0.5) * 2.0
         if d > 0.94:
             return rim_r
@@ -815,31 +931,29 @@ def build_wheel_meshes(rw: float, ww: float) -> Tuple[MeshData, MeshData, MeshDa
         shoulder = smoothstep(1.0, 0.72, d)
         return mix(rim_r, rw + bulge, shoulder)
 
-    tire.add_cylinder_x(0.0, 0.0, 0.0, rw, ww, segs=32, profile_fn=tire_profile)
+    # Outer tread + inner hollow bead collar (zero solid center disc blocking wheel face!)
+    tire.add_cylinder_x(0.0, 0.0, 0.0, rw, ww, segs=36, profile_fn=tire_profile)
+    tire.add_annular_barrel_x(0.0, 0.0, 0.0, rim_r + 0.015, rim_r * 0.94, ww * 0.92, segs=36)
 
-    # Outer & inner tire sidewall discs so zero hollow gap between tire bead and rim barrel
-    tire.add_cylinder_x(0.0, 0.0, 0.0, rim_r + 0.015, ww * 0.90, segs=32)
+    # Open hollow forged rim barrel & compact centerlock hub
+    rim.add_annular_barrel_x(0.0, 0.0, 0.0, rim_r, rim_r * 0.89, ww * 0.86, segs=36)
+    rim.add_cylinder_x(0.0, 0.0, 0.0, rim_r * 0.23, ww * 0.88, segs=18)
 
-    # Rim outer barrel & center hub
-    rim.add_cylinder_x(0.0, 0.0, 0.0, rim_r, ww * 0.84, segs=28)
-    rim.add_cylinder_x(0.0, 0.0, 0.0, rim_r * 0.26, ww * 0.94, segs=16)
-
-    # 10 split-Y spokes on outward face (rendered symmetrically cleanly via +/- X check on node mirror or both sides? Left side outward is +X; wait - each wheel node owns its orientation or we place spokes on outward +X / -X per wheel, OR build symmetric spokes!)
-    # Building spokes on BOTH +X and -X faces slightly inset from ww*0.44 makes single Rim mesh look right on both L and R wheels!
+    # 10 sleek split-Y spokes on outward/inward rim faces so rotor & red caliper are clearly visible between spokes
     for face_sign in (-1.0, 1.0):
-        sx = face_sign * (ww * 0.41)
+        sx = face_sign * (ww * 0.36)
         for sp in range(5):
             base_ang = (sp / 5.0) * math.pi * 2.0
-            for split in (-0.16, 0.16):
+            for split in (-0.17, 0.17):
                 ang = base_ang + split
-                cy = math.cos(ang) * rim_r * 0.54
-                cz = math.sin(ang) * rim_r * 0.54
-                rim.add_box(sx, cy, cz, 0.032, rim_r * 0.72, 0.036, rx=-ang)
+                cy = math.cos(ang) * rim_r * 0.56
+                cz = math.sin(ang) * rim_r * 0.56
+                rim.add_box(sx, cy, cz, 0.024, rim_r * 0.72, 0.028, rx=-ang)
 
-    # Cross-drilled brake rotor & painted caliper (attached to non-spinning knuckle!)
-    disc_r = rw * 0.48
-    disc.add_cylinder_x(0.0, 0.0, 0.0, disc_r, 0.04, segs=24)
-    caliper.add_box(0.0, 0.0, -disc_r * 0.78, 0.085, disc_r * 0.56, 0.13)
+    # Cross-drilled brake rotor & bright painted caliper inside hollow barrel (clear of spokes)
+    disc_r = rw * 0.54
+    disc.add_cylinder_x(0.0, 0.0, 0.0, disc_r, 0.044, segs=28)
+    caliper.add_box(0.0, 0.0, -disc_r * 0.74, 0.14, disc_r * 0.56, 0.12)
 
     return tire, rim, disc, caliper
 
