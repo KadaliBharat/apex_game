@@ -134,9 +134,9 @@ export async function createPhysicsWorld(circuit) {
 
     const chassisBody = world.createRigidBody(rbDesc);
 
-    // Beveled lower hull + upper greenhouse roof collider keep car contacts smooth at all speeds
-    const [hx, hy, hz] = carSpec.chassisHalfExtents || [0.88, 0.28, 1.94];
-    const lowerDesc = RAPIER.ColliderDesc.roundCuboid(hx - 0.08, Math.min(0.22, hy), hz - 0.1, 0.1)
+    // Beveled lower hull + upper greenhouse roof collider aligned to exact GLB body envelope
+    const [hx, hy, hz] = carSpec.chassisHalfExtents || [1.10, 0.25, 2.34];
+    const lowerDesc = RAPIER.ColliderDesc.roundCuboid(hx - 0.1, Math.min(0.22, hy), hz - 0.1, 0.1)
       .setTranslation(0, 0.45, 0)
       .setMass(carSpec.massKg)
       .setFriction(0.08)
@@ -144,7 +144,7 @@ export async function createPhysicsWorld(circuit) {
       .setCollisionGroups(GROUP_VEHICLE);
     world.createCollider(lowerDesc, chassisBody);
 
-    const cabinDesc = RAPIER.ColliderDesc.roundCuboid(hx * 0.7, 0.18, hz * 0.44, 0.08)
+    const cabinDesc = RAPIER.ColliderDesc.roundCuboid(hx * 0.68, 0.18, hz * 0.42, 0.08)
       .setTranslation(0, 0.84, -0.06)
       .setMass(2)
       .setFriction(0.08)
@@ -207,6 +207,7 @@ export async function createPhysicsWorld(circuit) {
       collisionImpact: 0,
       lastSampleIdx: 0,
       prevSpeedMs: 0,
+      prevForwardSpeed: 0,
       prevPos: new THREE.Vector3(spawnSlot.x, startY, spawnSlot.z),
       currPos: new THREE.Vector3(spawnSlot.x, startY, spawnSlot.z),
       prevQuat: new THREE.Quaternion(0, Math.sin(spawnSlot.yaw * 0.5), 0, Math.cos(spawnSlot.yaw * 0.5)),
@@ -236,6 +237,7 @@ export async function createPhysicsWorld(circuit) {
         }
         this.steerAngle = 0;
         this.speedMs = 0;
+        this.prevForwardSpeed = 0;
         this.actualSpeedMs = 0;
         this.collisionImpact = 0;
         this.nitro = 100;
@@ -285,6 +287,8 @@ export async function createPhysicsWorld(circuit) {
     const lv = chassisBody.linvel();
     _tmpVec.set(lv.x, lv.y, lv.z);
     const forwardSpeed = _tmpVec.dot(_tmpForward);
+    const longAccel = (forwardSpeed - entry.prevForwardSpeed) / Math.max(0.008, dt);
+    entry.prevForwardSpeed = forwardSpeed;
     entry.actualSpeedMs = _tmpVec.length();
     entry.speedMs = forwardSpeed;
 
@@ -364,8 +368,14 @@ export async function createPhysicsWorld(circuit) {
     vc.setWheelSideFrictionStiffness(2, controls.handbrake ? baseSide * 0.32 : baseSide * rearGripScale);
     vc.setWheelSideFrictionStiffness(3, controls.handbrake ? baseSide * 0.32 : baseSide * rearGripScale);
 
-    const slipFront = isOffTrack ? 1.55 : 2.2;
-    const slipRear = controls.handbrake ? 0.72 : isOffTrack ? 1.55 : tractionControl ? 2.3 : 1.9;
+    // Weight transfer approximation shifts grip forward during braking & rear during acceleration
+    const weightTransfer = Math.max(-0.28, Math.min(0.28, longAccel * 0.018));
+    const slipFront = Math.max(1.2, (isOffTrack ? 1.55 : 2.2) - weightTransfer);
+    const slipRear = controls.handbrake
+      ? 0.72
+      : isOffTrack
+        ? 1.55
+        : (tractionControl ? 2.3 : 1.9) + weightTransfer;
     vc.setWheelFrictionSlip(0, slipFront);
     vc.setWheelFrictionSlip(1, slipFront);
     vc.setWheelFrictionSlip(2, slipRear);

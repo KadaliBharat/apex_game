@@ -94,7 +94,7 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
     const p1 = player.chassisBody.translation();
     const p2 = vehicles[1].chassisBody.translation();
     const dx = Math.abs(p1.x - p2.x);
-    assert.ok(dx >= 2.2, `Cars must not interpenetrate deeply after impact (dx=${dx})`);
+    assert.ok(dx >= 4.0, `Full-length bumper colliders must prevent interpenetration (dx=${dx})`);
     assert.ok(p1.y < 2.2 && p2.y < 2.2, `Collision must not launch cars skyward (y1=${p1.y}, y2=${p2.y})`);
     assert.ok(p2.x > 10.2, `Impacted AI car must receive real rigid-body collision impulse (p2.x=${p2.x})`);
 
@@ -109,7 +109,7 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
     }
     const ai3 = vehicles[3].chassisBody.translation();
     const ai4 = vehicles[4].chassisBody.translation();
-    assert.ok(Math.abs(ai4.x - ai3.x) >= 2.2, 'AI vs AI cars must collide without overlapping');
+    assert.ok(Math.abs(ai4.x - ai3.x) >= 4.0, 'AI vs AI cars must collide cleanly at bumper bounds without overlapping');
     assert.ok(ai4.x > -1.0, `AI[4] must move forward on impact (ai4.x=${ai4.x})`);
 
     // 4. Car against safety barrier at high speed (CCD prevents tunneling)

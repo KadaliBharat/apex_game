@@ -534,7 +534,8 @@ export function buildCircuitCoreData() {
 
   const terrainGeo = buildTerrainGeometry(samples);
   const asphaltGeo = buildTrackRibbon(samples, ROAD_HALF_WIDTH, 0.01);
-  const shoulderGeo = buildTrackRibbon(samples, BARRIER_HALF_WIDTH, -0.01);
+  // Keep shoulder verge nearly flush (+0.006 vs +0.01) so wheels transition smoothly over road edges
+  const shoulderGeo = buildTrackRibbon(samples, BARRIER_HALF_WIDTH, 0.006);
 
   function getNearestSample(x, z, hintIndex = -1) {
     let bestIdx = 0;
