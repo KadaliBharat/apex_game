@@ -7,7 +7,7 @@ A realistic single-player browser motorsport racing simulator built with **Three
 ## Architecture & Features
 
 - **Real GLTF/GLB Sports Car Fleet (`src/vehicles/carBuilder.js`, `src/vehicles/carSpecs.js`)**:
-  - Loads binary `.glb` models from `public/models/` (`CarConcept.glb` Khronos CC-BY-4.0 + 5 spline-sculpted motorsport chassis `.glb` classes generated via `tools/generate_sports_car_glbs.py`).
+  - Loads compact (~215 KB) binary `.glb` sports car models from `public/models/` (`apex-gtr.glb`, `veloce-v8.glb`, `solaris-spyder.glb`, `kuro-rs.glb`, `aerox-lmp.glb`, `titan-cup.glb`) generated via `tools/generate_sports_car_glbs.py`.
   - Metallic clearcoat PBR paint with micro-flake normal mapping, live 7-swatch color switching, tinted glass canopies, full interiors with responsive steering wheel, LED headlights, reactive brake lights, rotating tires/forged rims, and stationary brake calipers/discs.
 - **Equirectangular HDRI & Realistic Circuit (`src/core/engine.js`, `src/tracks/circuit.js`, `src/tracks/pbrTextures.js`)**:
   - Poly Haven CC0 1K sky environment lighting (`qwantani_afternoon_puresky_1k.hdr`) with `ACESFilmicToneMapping` and dynamic shadow focus.

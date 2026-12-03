@@ -343,6 +343,25 @@ class MeshData:
 # ---------------------------------------------------------------------------
 
 CAR_BLUEPRINTS: Dict[str, dict] = {
+    "apex-gtr": {
+        "filename": "apex-gtr.glb",
+        "length": 4.46,
+        "half_w": 1.01,
+        "roof_h": 1.18,
+        "hood_h": 0.68,
+        "belt_h": 0.80,
+        "cabin_center": -0.06,
+        "cabin_len": 1.88,
+        "wheel_base": 2.74,
+        "wheel_r": 0.36,
+        "wheel_w": 0.30,
+        "open_top": False,
+        "shark_fin": False,
+        "wing_type": "gt-swan",
+        "front_fender_peak": 0.82,
+        "rear_haunch": 0.91,
+        "exhausts": 4,
+    },
     "veloce-v8": {
         "filename": "veloce-v8.glb",
         "length": 4.44,

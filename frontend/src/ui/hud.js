@@ -139,7 +139,7 @@ export class GameHUD {
 
           <div class="pb-note">
             <span>TRACK BEST LAP: <strong id="menu-best-lap">${formatRaceTime(this.personalBestMs)}</strong></span>
-            <span>ASSETS: POLY HAVEN CC0 & KHRONOS CC-BY-4.0</span>
+            <span>HDRI & PBR: POLY HAVEN CC0</span>
           </div>
         </div>
       </section>

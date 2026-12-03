@@ -95,7 +95,7 @@ function sampleTerrainHillHeight(x, z, minTrackDist, trackY) {
  */
 function buildTerrainMesh(samples, pbr) {
   const size = 860;
-  const segs = 128;
+  const segs = 96;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
@@ -113,7 +113,7 @@ function buildTerrainMesh(samples, pbr) {
 
     let bestDistSq = Infinity;
     let bestY = 0;
-    for (let k = 0; k < samples.length; k += 2) {
+    for (let k = 0; k < samples.length; k += 4) {
       const sp = samples[k].point;
       const dx = x - sp.x;
       const dz = z - sp.z;

@@ -69,13 +69,14 @@ async function bootstrap() {
     return;
   }
 
-  hud.setLoadingProgress(0.18, 'Loading HDRI Sky & PBR Circuit Textures...');
-  const [, pbrTextures] = await Promise.all([
-    engine.loadEnvironmentHDRI('./environments/qwantani_afternoon_puresky_1k.hdr'),
-    loadCircuitPBRTextures(),
-  ]);
+  const nextFrame = () => new Promise((r) => window.requestAnimationFrame(r));
 
-  hud.setLoadingProgress(0.4, 'Building Grand Prix Circuit & Scenery...');
+  hud.setLoadingProgress(0.18, 'Loading PBR Circuit Textures...');
+  await nextFrame();
+  const pbrTextures = await loadCircuitPBRTextures();
+
+  hud.setLoadingProgress(0.38, 'Building Grand Prix Circuit & Scenery...');
+  await nextFrame();
   const circuit = createCircuit(engine.scene, pbrTextures);
   const flakeNormalMap = createCarPaintFlakeNormalMap(128);
 
@@ -85,6 +86,7 @@ async function bootstrap() {
   });
 
   hud.setLoadingProgress(0.84, 'Initializing Rapier3D Physics World...');
+  await nextFrame();
   const physics = await createPhysicsWorld(circuit);
 
   const cameraRig = new CameraRig(engine.camera);
@@ -196,11 +198,17 @@ async function bootstrap() {
   function returnToMenu() {
     raceManager.state = RACE_STATES.MENU;
     audio.updateEngine({ active: false });
-    buildGrid(hud.selectedCarId, hud.selectedColor);
+    hud.setLoadingProgress(0.92, 'Spawning Grid & Compiling Shaders...');
+  await nextFrame();
+  buildGrid(hud.selectedCarId, hud.selectedColor);
+  engine.renderer.compile(engine.scene, engine.camera);
     hud.showScreen('menu');
   }
 
+  hud.setLoadingProgress(0.92, 'Spawning Grid & Compiling Shaders...');
+  await nextFrame();
   buildGrid(hud.selectedCarId, hud.selectedColor);
+  engine.renderer.compile(engine.scene, engine.camera);
 
   const input = new InputController({
     onCameraToggle() {
@@ -246,6 +254,9 @@ async function bootstrap() {
   hud.setLoadingProgress(1, 'Ready — Engine Running');
   hud.showScreen('menu');
   hud.hideLoading();
+
+  // Stream equirectangular HDR sky lighting asynchronously so startup stays fast
+  engine.loadEnvironmentHDRI('./environments/qwantani_afternoon_puresky_1k.hdr');
 
   const clock = new THREE.Clock();
   let accumulator = 0;
@@ -384,4 +395,8 @@ async function bootstrap() {
   tick();
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error('Apex Racing 3D startup error:', err);
+  const lbl = document.getElementById('loading-label');
+  if (lbl) lbl.textContent = `Startup Error: ${err?.message || err}`;
+});
