@@ -120,7 +120,7 @@ export async function createPhysicsWorld(circuit) {
       .setRotation(yawToQuat(spawnSlot.yaw))
       .setLinearDamping(0.06)
       .setAngularDamping(0.55)
-      .canSleep(false);
+      .setCanSleep(false);
 
     const chassisBody = world.createRigidBody(rbDesc);
 
@@ -374,14 +374,11 @@ export async function createPhysicsWorld(circuit) {
     removeVehicle(entry) {
       const idx = vehicles.indexOf(entry);
       if (idx !== -1) vehicles.splice(idx, 1);
-      if (entry?.vc) entry.vc.free();
+      if (entry?.vc) world.removeVehicleController(entry.vc);
       if (entry?.chassisBody) world.removeRigidBody(entry.chassisBody);
     },
     stepFixed,
     destroy() {
-      for (const v of vehicles) {
-        if (v.vc) v.vc.free();
-      }
       world.free();
     },
   };
