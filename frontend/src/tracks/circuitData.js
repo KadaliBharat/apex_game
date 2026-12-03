@@ -40,8 +40,8 @@ export const TRACK_PRESETS = [
     subtitle: 'Grand Prix Stadium & Ridge',
     controlPoints: GP_CIRCUIT_POINTS,
     hillAmplitude: 1.05,
-    treeCount: 420,
-    grassPalette: [0x6e8b47, 0x567238, 0x8d795a],
+    treeCount: 1150,
+    grassPalette: [0x527a37, 0x3b5e28, 0x6f6e4b],
     asphaltTint: 0x515761,
     tunnels: [],
     hasStadiumBowl: true,
@@ -77,8 +77,8 @@ export const TRACK_PRESETS = [
       new THREE.Vector3(-142, 0.0, 102),
     ],
     hillAmplitude: 1.48,
-    treeCount: 540,
-    grassPalette: [0x4c7e3b, 0x38612b, 0x67756a],
+    treeCount: 1300,
+    grassPalette: [0x457935, 0x315925, 0x616c56],
     asphaltTint: 0x4c525d,
     tunnels: [[0.46, 0.59]],
     hasStadiumBowl: false,
@@ -109,8 +109,8 @@ export const TRACK_PRESETS = [
       new THREE.Vector3(-140, 0.0, 102),
     ],
     hillAmplitude: 1.25,
-    treeCount: 340,
-    grassPalette: [0x588a4f, 0x456e43, 0x6f7c82],
+    treeCount: 950,
+    grassPalette: [0x4f7f40, 0x3c6433, 0x697573],
     asphaltTint: 0x4a505b,
     tunnels: [
       [0.24, 0.39],
@@ -145,8 +145,8 @@ export const TRACK_PRESETS = [
       new THREE.Vector3(-140, 0.0, 102),
     ],
     hillAmplitude: 1.38,
-    treeCount: 240,
-    grassPalette: [0x7e8a4c, 0x996e46, 0xa86445],
+    treeCount: 620,
+    grassPalette: [0x6f8443, 0x8e6b44, 0xa26042],
     asphaltTint: 0x5a585f,
     tunnels: [[0.50, 0.58]],
     hasStadiumBowl: false,
@@ -275,24 +275,52 @@ function buildRunoffSegmentRibbon(samples, startIdx, endIdx, sideSign, innerLat,
   return geo;
 }
 
+const BOWL_TERRACE_PADS = [
+  { x: 256, z: 26, y: 4.65, rx: 46, rz: 46 },    // Turn 1 / Turn 2 Hilltop Crest Stand
+  { x: 162, z: -230, y: 3.25, rx: 52, rz: 44 },  // Turn 5 Hairpin Grandstand
+  { x: -222, z: -194, y: 6.05, rx: 48, rz: 46 }, // Turn 8 Alpine Amphitheater
+];
+
+const STD_TERRACE_PADS = [
+  { x: 196, z: 48, y: 1.35, rx: 44, rz: 44 },
+  { x: -112, z: -206, y: 2.05, rx: 46, rz: 42 },
+];
+
 export function sampleTerrainHillHeight(x, z, minTrackDist, trackY, hillAmplitude = 1.0, extraMask = {}) {
   const flatCutoff = extraMask.isApron ? 0 : 22.0;
+  let baseH;
   if (extraMask.isApron || minTrackDist <= flatCutoff) {
-    return trackY - 0.55;
+    baseH = trackY - 0.55;
+  } else {
+    const blend = Math.min(1, (minTrackDist - flatCutoff) / 48);
+    const smooth = blend * blend * (3 - 2 * blend);
+
+    // Mediterranean / European GP hillside terrain (Portimao + Alpine foothills)
+    const edgeDist = Math.max(0, Math.hypot(x * 0.85, z * 0.96) - 255);
+    const rimLift = Math.min(44, edgeDist * 0.16);
+    const ridgeA = Math.sin(x * 0.013 + 0.5) * Math.cos(z * 0.012 - 0.3) * 9.8;
+    const ridgeB = Math.sin((x + z) * 0.022) * 4.4 + Math.cos((x - z) * 0.018) * 3.8;
+    const detail = Math.sin(x * 0.055) * Math.cos(z * 0.052) * 0.9;
+    const rawHill = Math.max(0.0, (rimLift + ridgeA + ridgeB + detail + 3.6) * hillAmplitude);
+
+    baseH = trackY - 0.55 + smooth * (0.45 + rawHill);
   }
 
-  const blend = Math.min(1, (minTrackDist - flatCutoff) / 48);
-  const smooth = blend * blend * (3 - 2 * blend);
-
-  // Mediterranean / European GP hillside terrain (Portimao + Alpine foothills)
-  const edgeDist = Math.max(0, Math.hypot(x * 0.85, z * 0.96) - 255);
-  const rimLift = Math.min(44, edgeDist * 0.16);
-  const ridgeA = Math.sin(x * 0.013 + 0.5) * Math.cos(z * 0.012 - 0.3) * 9.8;
-  const ridgeB = Math.sin((x + z) * 0.022) * 4.4 + Math.cos((x - z) * 0.018) * 3.8;
-  const detail = Math.sin(x * 0.055) * Math.cos(z * 0.052) * 0.9;
-  const rawHill = Math.max(0.0, (rimLift + ridgeA + ridgeB + detail + 3.6) * hillAmplitude);
-
-  return trackY - 0.55 + smooth * (0.45 + rawHill);
+  // Smoothly level hillside pads beneath all outer corner grandstands so slopes never clip stands/spectators
+  const pads = extraMask.hasStadiumBowl === false ? STD_TERRACE_PADS : BOWL_TERRACE_PADS;
+  for (let i = 0; i < pads.length; i += 1) {
+    const pad = pads[i];
+    const nd = Math.hypot((x - pad.x) / pad.rx, (z - pad.z) / pad.rz);
+    if (nd < 1.0) {
+      return pad.y;
+    }
+    if (nd < 1.72) {
+      const t = (nd - 1.0) / 0.72;
+      const w = t * t * (3 - 2 * t);
+      baseH = pad.y * (1 - w) + baseH * w;
+    }
+  }
+  return baseH;
 }
 
 function isFlatPitOrBowlZone(x, z, hasStadiumBowl) {
@@ -344,7 +372,7 @@ function buildTerrainGeometry(samples, preset) {
 
     const h = inApron
       ? (z > 100 && z < 166 ? -0.14 : Math.max(-0.14, bestY - 0.25))
-      : sampleTerrainHillHeight(x, z, minDist, bestY, hillAmp);
+      : sampleTerrainHillHeight(x, z, minDist, bestY, hillAmp, { hasStadiumBowl: preset.hasStadiumBowl });
     pos.setY(i, h);
 
     const slopeTint = Math.min(1, Math.max(0, (h - 5) / 24));
@@ -760,7 +788,9 @@ export function buildCircuitCoreData(trackId = 'gp-circuit') {
     if (isFlatPitOrBowlZone(x, z, preset.hasStadiumBowl)) {
       return z > 100 && z < 166 ? -0.06 : Math.max(-0.06, nearest.sample.point.y - 0.08);
     }
-    return sampleTerrainHillHeight(x, z, minDist, nearest.sample.point.y, preset.hillAmplitude);
+    return sampleTerrainHillHeight(x, z, minDist, nearest.sample.point.y, preset.hillAmplitude, {
+      hasStadiumBowl: preset.hasStadiumBowl,
+    });
   }
 
   return {

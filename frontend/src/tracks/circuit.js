@@ -191,7 +191,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
     color: pbrTextures?.asphalt?.map ? preset.asphaltTint : 0x242933,
     roughness: 0.66,
     metalness: 0.08,
-    normalScale: new THREE.Vector2(1.45, 1.45),
+    normalScale: new THREE.Vector2(1.65, 1.65),
   });
   const roadMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
   roadMesh.receiveShadow = true;
@@ -225,7 +225,7 @@ export function createCircuit(scene, pbrTextures = null, trackId = 'gp-circuit')
   const shoulderMat = new THREE.MeshStandardMaterial({
     map: pbrTextures?.hillside?.map || null,
     normalMap: pbrTextures?.hillside?.normalMap || null,
-    color: 0x676359,
+    color: 0x677250,
     roughness: 0.94,
     polygonOffset: true,
     polygonOffsetFactor: 2,

@@ -124,35 +124,35 @@ export function computeChaseKinematics({
   const absSpeed = Math.abs(speedMs);
   const speedNorm = clamp(absSpeed / 72, 0, 1);
 
-  // Longitudinal pull-back under acceleration & boost; subtle tuck-in under braking
-  const accelPull = clamp(longAccel / 22, -0.35, 0.55);
-  const brakeTuck = braking ? -0.34 * clamp(absSpeed / 25, 0.25, 1) : 0;
-  const boostPull = boosting ? 0.52 : 0;
-  const tunnelPull = inTunnel ? -0.38 : 0;
+  // Locked close rear chase framing matching hero rear view: gentle weight feel without drifting far back at top speed
+  const accelPull = clamp(longAccel / 55, -0.08, 0.12);
+  const brakeTuck = braking ? -0.10 * clamp(absSpeed / 25, 0.25, 1) : 0;
+  const boostPull = boosting ? 0.08 : 0;
+  const tunnelPull = inTunnel ? -0.18 : 0;
 
   const targetDist = clamp(
-    5.55 + speedNorm * 0.62 + accelPull + brakeTuck + boostPull + tunnelPull,
-    4.65,
-    7.25
+    4.62 + speedNorm * 0.12 + accelPull + brakeTuck + boostPull + tunnelPull,
+    4.36,
+    4.88
   );
 
   const targetHeight = clamp(
-    2.02 - speedNorm * 0.14 - (boosting ? 0.08 : 0) - (inTunnel ? 0.22 : 0),
-    1.55,
-    2.10
+    1.78 - speedNorm * 0.04 - (boosting ? 0.02 : 0) - (inTunnel ? 0.12 : 0),
+    1.58,
+    1.84
   );
 
-  // Dynamic speed FOV (relaxed at slow speeds, dramatic widening at race pace & nitro boost)
+  // Controlled speed FOV keeps the car commanding and close instead of shrinking at 250+ km/h
   const targetFov = clamp(
-    56.0 + Math.pow(speedNorm, 1.15) * 12.2 + (boosting ? 3.8 : 0) + (braking ? -1.4 : 0),
-    54.0,
-    72.5
+    53.5 + Math.pow(speedNorm, 1.15) * 4.5 + (boosting ? 1.4 : 0) - (braking ? 0.8 : 0),
+    52.0,
+    59.5
   );
 
   // Look-ahead distance & corner apex horizontal offset
-  const lookAheadDist = 9.5 + speedNorm * 4.5;
+  const lookAheadDist = 11.2 + speedNorm * 2.6;
   const combinedTurn = clamp(latAccel * 0.065 + steerAngle * (0.4 + speedNorm * 1.4), -1.45, 1.45);
-  const targetApexShift = -combinedTurn * 0.85;
+  const targetApexShift = -combinedTurn * 0.78;
 
   // Delicate horizon bank leaning subtly into the corner (+/- 2.0 deg max)
   const targetRoll = -clamp(combinedTurn * 0.022, -0.036, 0.036);

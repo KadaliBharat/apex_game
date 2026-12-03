@@ -165,8 +165,10 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
   const boostKin = computeChaseKinematics({ speedMs: 68, longAccel: 10, boosting: true, steerAngle: 0 });
   const brakeKin = computeChaseKinematics({ speedMs: 36, longAccel: -16, braking: true, steerAngle: 0 });
 
-  assert.ok(boostKin.targetDist > restKin.targetDist + 0.5, 'Accel + boost should pull chase distance back smoothly');
-  assert.ok(boostKin.targetFov > restKin.targetFov + 10, 'High speed + boost should widen chase FOV');
+  assert.ok(boostKin.targetDist > restKin.targetDist + 0.1, 'Accel + boost should give subtle weight-shift pull without flying far');
+  assert.ok(boostKin.targetDist <= 4.92, `High-speed chase cam must stay close behind car (${boostKin.targetDist})`);
+  assert.ok(boostKin.targetFov > restKin.targetFov + 3.0, 'High speed + boost should give controlled FOV speed cue');
+  assert.ok(boostKin.targetFov <= 59.5, 'Chase FOV must stay tight so car fills frame');
   assert.ok(brakeKin.targetDist < restKin.targetDist, 'Heavy braking should tuck chase distance closer');
   assert.ok(brakeKin.targetFov < boostKin.targetFov, 'Braking FOV should be narrower than max boost FOV');
 
@@ -211,7 +213,12 @@ test('Camera Rig: spring-damped dynamic chase framing, accel/brake shift, corner
         raycastEnvironment: physics.raycastEnvironment,
       });
     }
-    assert.ok(cam.fov > fovBefore + 2.0, `Speed-sensitive chase FOV must rise during sprint (${fovBefore} -> ${cam.fov})`);
+    assert.ok(cam.fov > fovBefore + 1.0 && cam.fov <= 59.5, `Speed-sensitive chase FOV must rise mildly without shrinking car (${fovBefore} -> ${cam.fov})`);
+    const sprintCamDist = Math.hypot(
+      cam.position.x - carMesh.position.x,
+      cam.position.z - carMesh.position.z
+    );
+    assert.ok(sprintCamDist <= 5.05, `Chase camera must remain tightly locked behind car under boost (dist=${sprintCamDist})`);
 
     // Now test barrier wall obstruction resolution near straight pit/outer wall
     const clampedOut = { x: 0, y: 0, z: 0 };

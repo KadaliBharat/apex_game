@@ -83,9 +83,9 @@ export async function loadCircuitPBRTextures() {
     concreteDiff,
     concreteNorm,
   ] = await Promise.all([
-    safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 2.6, repeatY: 220 }),
-    safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 2.6, repeatY: 220 }),
-    safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 2.6, repeatY: 220 }),
+    safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 4.5, repeatY: 360 }),
+    safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 360 }),
+    safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 4.5, repeatY: 360 }),
     safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 72, repeatY: 72 }),
     safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 72, repeatY: 72 }),
     safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 72, repeatY: 72 }),
@@ -154,9 +154,9 @@ export function createKerbTexture() {
 }
 
 /**
- * Painted white track boundary lines, rubbered-in racing groove, braking smudges, and tarmac repair seams.
+ * Painted white track boundary lines, feathered rubbered-in racing groove, tar seal seams, and fine aggregate grain.
  */
-export function createRoadMarkingsTexture(size = 512) {
+export function createRoadMarkingsTexture(size = 1024) {
   if (typeof document === 'undefined') return null;
   const w = size;
   const h = size * 2;
@@ -168,53 +168,74 @@ export function createRoadMarkingsTexture(size = 512) {
 
   ctx.clearRect(0, 0, w, h);
 
-  // Broad darkened rubber racing-line buildup down left/right wheel tracks + gentle weave
-  const gL = ctx.createLinearGradient(w * 0.16, 0, w * 0.44, 0);
-  gL.addColorStop(0, 'rgba(10, 12, 16, 0)');
-  gL.addColorStop(0.5, 'rgba(10, 12, 16, 0.36)');
-  gL.addColorStop(1, 'rgba(10, 12, 16, 0)');
-  ctx.fillStyle = gL;
-  ctx.fillRect(w * 0.16, 0, w * 0.28, h);
+  // Broad feathered dark rubber racing-line buildup along left & right wheel paths (zero hard seams)
+  for (const cx of [w * 0.30, w * 0.70]) {
+    const g = ctx.createLinearGradient(cx - w * 0.16, 0, cx + w * 0.16, 0);
+    g.addColorStop(0, 'rgba(8, 10, 14, 0)');
+    g.addColorStop(0.5, 'rgba(8, 10, 14, 0.34)');
+    g.addColorStop(1, 'rgba(8, 10, 14, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - w * 0.16, 0, w * 0.32, h);
+  }
 
-  const gR = ctx.createLinearGradient(w * 0.56, 0, w * 0.84, 0);
-  gR.addColorStop(0, 'rgba(10, 12, 16, 0)');
-  gR.addColorStop(0.5, 'rgba(10, 12, 16, 0.36)');
-  gR.addColorStop(1, 'rgba(10, 12, 16, 0)');
-  ctx.fillStyle = gR;
-  ctx.fillRect(w * 0.56, 0, w * 0.28, h);
-
-  // Subtle asphalt variation patches & longitudinal tar seal lines
-  for (let i = 0; i < 42; i += 1) {
-    const px = hash2d(i, 1, 909) * w * 0.72 + w * 0.14;
+  // Soft radial-feathered asphalt surface wear variations (eliminates boxy patch borders)
+  for (let i = 0; i < 48; i += 1) {
+    const px = hash2d(i, 1, 909) * w * 0.76 + w * 0.12;
     const py = hash2d(i, 2, 909) * h;
-    const pw = 18 + hash2d(i, 3, 909) * 56;
-    const ph = 40 + hash2d(i, 4, 909) * 140;
-    ctx.fillStyle = hash2d(i, 5, 909) > 0.5 ? 'rgba(12, 14, 18, 0.14)' : 'rgba(92, 98, 108, 0.08)';
-    ctx.fillRect(px, py, pw, ph);
+    const rx = 28 + hash2d(i, 3, 909) * 64;
+    const dark = hash2d(i, 5, 909) > 0.45;
+    const rg = ctx.createRadialGradient(px, py, 2, px, py, rx);
+    rg.addColorStop(0, dark ? 'rgba(8, 10, 14, 0.14)' : 'rgba(130, 138, 152, 0.06)');
+    rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(px, py, rx, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Distinct braking lockup twin rubber streaks
-  for (let i = 0; i < 9; i += 1) {
-    const sy = hash2d(i, 7, 404) * h * 0.75;
-    const sx = w * (0.25 + hash2d(i, 8, 404) * 0.45);
-    const len = 48 + hash2d(i, 9, 404) * 90;
-    ctx.fillStyle = 'rgba(8, 10, 14, 0.28)';
-    ctx.fillRect(sx, sy, 4, len);
-    ctx.fillRect(sx + 18, sy + 6, 4, len * 0.9);
+  // Subtle wavy longitudinal bitumen tar sealant seams
+  ctx.strokeStyle = 'rgba(6, 8, 12, 0.32)';
+  ctx.lineWidth = 2.5;
+  for (const seamX of [w * 0.24, w * 0.50, w * 0.76]) {
+    ctx.beginPath();
+    for (let y = 0; y <= h; y += 32) {
+      const wob = Math.sin(y * 0.015 + seamX * 0.02) * 3.5;
+      if (y === 0) ctx.moveTo(seamX + wob, y);
+      else ctx.lineTo(seamX + wob, y);
+    }
+    ctx.stroke();
   }
 
-  // Fine aggregate micro-specks
-  for (let i = 0; i < 900; i += 1) {
+  // Twin braking rubber skid streaks
+  for (let i = 0; i < 12; i += 1) {
+    const sy = hash2d(i, 7, 404) * h * 0.78;
+    const sx = w * (0.24 + hash2d(i, 8, 404) * 0.48);
+    const len = 70 + hash2d(i, 9, 404) * 140;
+    const sg = ctx.createLinearGradient(0, sy, 0, sy + len);
+    sg.addColorStop(0, 'rgba(8, 10, 14, 0)');
+    sg.addColorStop(0.25, 'rgba(8, 10, 14, 0.28)');
+    sg.addColorStop(0.8, 'rgba(8, 10, 14, 0.22)');
+    sg.addColorStop(1, 'rgba(8, 10, 14, 0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(sx, sy, 5, len);
+    ctx.fillRect(sx + 26, sy + 8, 5, len * 0.92);
+  }
+
+  // Fine high-frequency mineral aggregate micro-specks across tarmac width
+  for (let i = 0; i < 4200; i += 1) {
     const gx = hash2d(i, 11, 55) * w;
     const gy = hash2d(i, 12, 55) * h;
-    ctx.fillStyle = hash2d(i, 13, 55) > 0.5 ? 'rgba(200, 206, 214, 0.05)' : 'rgba(0, 0, 0, 0.12)';
+    ctx.fillStyle = hash2d(i, 13, 55) > 0.52 ? 'rgba(215, 222, 232, 0.06)' : 'rgba(0, 0, 0, 0.14)';
     ctx.fillRect(gx, gy, 2, 2);
   }
 
-  // Crisp solid FIA track boundary white lines (left & right edges)
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
-  ctx.fillRect(10, 0, 14, h);
-  ctx.fillRect(w - 24, 0, 14, h);
+  // Crisp FIA solid white track boundary edge lines + subtle dark painted apron margin
+  ctx.fillStyle = 'rgba(10, 12, 16, 0.35)';
+  ctx.fillRect(0, 0, 18, h);
+  ctx.fillRect(w - 18, 0, 18, h);
+  ctx.fillStyle = 'rgba(244, 247, 250, 0.94)';
+  ctx.fillRect(16, 0, 22, h);
+  ctx.fillRect(w - 38, 0, 22, h);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -405,9 +426,9 @@ export function createCarPaintFlakeNormalMap(size = 128) {
 }
 
 /**
- * Natural leaf-cluster texture for instanced organic tree canopies (zero solid icosahedrons).
+ * High-detail botanical leaf/needle cluster textures (512px) for instanced organic trees & shrubs.
  */
-export function createFoliageTexture(size = 256, tintHex = '#2f5e24') {
+export function createFoliageTexture(size = 512, species = 'oak') {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -417,31 +438,151 @@ export function createFoliageTexture(size = 256, tintHex = '#2f5e24') {
 
   ctx.clearRect(0, 0, size, size);
   const cx = size * 0.5;
-  const cy = size * 0.5;
+  const cy = size * 0.52;
 
-  for (let i = 0; i < 240; i += 1) {
-    const r = Math.sqrt(hash2d(i, 1, 71)) * size * 0.44;
-    const ang = hash2d(i, 2, 71) * Math.PI * 2;
-    const lx = cx + Math.cos(ang) * r;
-    const ly = cy + Math.sin(ang) * r;
-    const leafR = 8 + hash2d(i, 3, 71) * 14;
-    const shade = 0.72 + hash2d(i, 4, 71) * 0.55;
-
-    ctx.save();
-    ctx.translate(lx, ly);
-    ctx.rotate(ang);
-    ctx.fillStyle = tintHex;
-    ctx.globalAlpha = 0.88;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, leafR, leafR * 0.62, 0, 0, Math.PI * 2);
-    ctx.fill();
-    if (shade > 1.0) {
-      ctx.fillStyle = 'rgba(170, 215, 110, 0.28)';
+  if (species === 'pine') {
+    // Central woody branch stems radiating outward + upward
+    ctx.strokeStyle = '#3a2819';
+    ctx.lineWidth = 4;
+    for (let b = 0; b < 9; b += 1) {
+      const ang = -Math.PI * 0.88 + (b / 8) * Math.PI * 0.76 - Math.PI * 0.0;
+      const bLen = size * (0.28 + hash2d(b, 2, 81) * 0.14);
       ctx.beginPath();
-      ctx.ellipse(leafR * 0.15, -leafR * 0.1, leafR * 0.55, leafR * 0.35, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(cx, size * 0.78);
+      ctx.lineTo(cx + Math.cos(ang) * bLen, size * 0.52 + Math.sin(ang) * bLen);
+      ctx.stroke();
     }
-    ctx.restore();
+    // Layered dark conifer needle clusters forming conical pine boughs
+    for (let i = 0; i < 420; i += 1) {
+      const yFrac = hash2d(i, 1, 173); // 0 top .. 1 bottom
+      const coneHalfW = (0.10 + yFrac * 0.36) * size;
+      const lx = cx + (hash2d(i, 2, 173) - 0.5) * 2 * coneHalfW;
+      const ly = size * (0.12 + yFrac * 0.74);
+      const sprayLen = 14 + hash2d(i, 3, 173) * 18;
+      const ang = (hash2d(i, 4, 173) - 0.5) * Math.PI * 0.9 - Math.PI * 0.5;
+      const shade = hash2d(i, 5, 173);
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.strokeStyle = shade < 0.35 ? '#163018' : shade < 0.75 ? '#264d24' : '#3d6e2e';
+      ctx.lineWidth = 2.6;
+      for (let n = -3; n <= 3; n += 1) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(n * 0.24) * sprayLen, Math.sin(n * 0.24) * sprayLen);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else {
+    // Dark inner crooked oak branches
+    ctx.strokeStyle = '#382718';
+    ctx.lineWidth = 6;
+    for (let b = 0; b < 7; b += 1) {
+      const ang = (b / 7) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + size * 0.15);
+      ctx.lineTo(cx + Math.cos(ang) * size * 0.26, cy + Math.sin(ang) * size * 0.22);
+      ctx.stroke();
+    }
+    const count = species === 'bush' ? 320 : 480;
+    const radScale = species === 'bush' ? 0.38 : 0.43;
+    for (let i = 0; i < count; i += 1) {
+      const r = Math.sqrt(hash2d(i, 1, 71)) * size * radScale;
+      const ang = hash2d(i, 2, 71) * Math.PI * 2;
+      const lx = cx + Math.cos(ang) * r;
+      const ly = cy + Math.sin(ang) * r * (species === 'bush' ? 0.78 : 0.92);
+      const leafR = 8 + hash2d(i, 3, 71) * 15;
+      const shade = hash2d(i, 4, 71);
+
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang + hash2d(i, 6, 71) * 0.8);
+      if (shade < 0.28) {
+        ctx.fillStyle = species === 'bush' ? '#25421b' : '#1b3818';
+      } else if (shade < 0.68) {
+        ctx.fillStyle = species === 'bush' ? '#3d6326' : '#315d24';
+      } else {
+        ctx.fillStyle = species === 'bush' ? '#5e8534' : '#538231';
+      }
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.moveTo(-leafR, 0);
+      ctx.quadraticCurveTo(0, -leafR * 0.82, leafR, 0);
+      ctx.quadraticCurveTo(0, leafR * 0.82, -leafR, 0);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Galvanized steel corrugated W-beam Armco barrier texture.
+ */
+export function createArmcoTexture(size = 128) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0.0, '#9aa6b4');
+  grad.addColorStop(0.18, '#e2e8f0');
+  grad.addColorStop(0.36, '#64748b');
+  grad.addColorStop(0.52, '#cbd5e1');
+  grad.addColorStop(0.72, '#475569');
+  grad.addColorStop(0.88, '#d5dde7');
+  grad.addColorStop(1.0, '#818f9e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Rivet seam lines
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.35)';
+  ctx.fillRect(2, 0, 3, size);
+  ctx.fillRect(size * 0.5, 0, 2, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(2, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Sharp-corner FIA red & white directional chevron board texture.
+ */
+export function createApexChevronTexture(flipRight = false) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#d91620';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = '#f8fafc';
+  const dir = flipRight ? 1 : -1;
+  for (let x = -40; x < 296; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 32, 0);
+    ctx.lineTo(x + 32 + dir * 28, 64);
+    ctx.lineTo(x + 32, 128);
+    ctx.lineTo(x, 128);
+    ctx.lineTo(x + dir * 28, 64);
+    ctx.closePath();
+    ctx.fill();
   }
 
   const tex = new THREE.CanvasTexture(canvas);

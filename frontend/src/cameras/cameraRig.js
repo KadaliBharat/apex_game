@@ -8,7 +8,7 @@ import {
 } from './chaseCameraSolver.js';
 
 export const CAMERA_MODES = Object.freeze([
-  { id: 'chase', label: 'CHASE CAM', baseFov: 56 },
+  { id: 'chase', label: 'CHASE CAM', baseFov: 53.5 },
   { id: 'hood', label: 'HOOD CAM', baseFov: 62 },
   { id: 'cockpit', label: 'COCKPIT CAM', baseFov: 60 },
 ]);
@@ -32,11 +32,11 @@ export class CameraRig {
     this.lookVel = { x: 0, y: 0, z: 0 };
 
     this.followDir = { x: 0, y: 0, z: 1 };
-    this.distSpring = { value: 5.55, velocity: 0 };
-    this.heightSpring = { value: 2.02, velocity: 0 };
+    this.distSpring = { value: 4.62, velocity: 0 };
+    this.heightSpring = { value: 1.78, velocity: 0 };
     this.apexSpring = { value: 0, velocity: 0 };
     this.rollSpring = { value: 0, velocity: 0 };
-    this.fovSpring = { value: 56, velocity: 0 };
+    this.fovSpring = { value: 53.5, velocity: 0 };
     this.elapsed = 0;
 
     // Reusable scratch vectors (zero per-frame allocations)
@@ -47,6 +47,8 @@ export class CameraRig {
     this._rawDesired = new THREE.Vector3();
     this._clampedDesired = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
+    this._prevCarPos = new THREE.Vector3();
+    this._hasPrevCar = false;
   }
 
   cycleMode() {
@@ -76,9 +78,9 @@ export class CameraRig {
     this.followDir.y = 0;
     this.followDir.z = this._fwd.z;
 
-    this.distSpring.value = 5.55;
+    this.distSpring.value = 4.62;
     this.distSpring.velocity = 0;
-    this.heightSpring.value = 2.02;
+    this.heightSpring.value = 1.78;
     this.heightSpring.velocity = 0;
     this.apexSpring.value = 0;
     this.apexSpring.velocity = 0;
@@ -88,20 +90,22 @@ export class CameraRig {
     this.fovSpring.velocity = 0;
     this.posVel.x = this.posVel.y = this.posVel.z = 0;
     this.lookVel.x = this.lookVel.y = this.lookVel.z = 0;
+    this._prevCarPos.copy(car.position);
+    this._hasPrevCar = true;
 
     if (this.modeIndex === 0) {
       this.currentPos.set(
-        car.position.x - this.followDir.x * 5.55,
-        car.position.y + 2.02,
-        car.position.z - this.followDir.z * 5.55
+        car.position.x - this.followDir.x * 4.62,
+        car.position.y + 1.78,
+        car.position.z - this.followDir.z * 4.62
       );
       if (getGroundHeightAt) {
         this.currentPos.y = Math.max(this.currentPos.y, getGroundHeightAt(this.currentPos.x, this.currentPos.z) + 0.72);
       }
       this.currentLook.set(
-        car.position.x + this.followDir.x * 9.5,
-        car.position.y + 1.32,
-        car.position.z + this.followDir.z * 9.5
+        car.position.x + this.followDir.x * 11.2,
+        car.position.y + 1.16,
+        car.position.z + this.followDir.z * 11.2
       );
     } else {
       this._computeMountedTargets(car, 0);
@@ -260,6 +264,23 @@ export class CameraRig {
       raycastEnvironment,
     });
 
+    // Advance spring frame cleanly with car displacement so high-speed travel causes zero distance drift
+    if (this._hasPrevCar) {
+      const dcx = car.position.x - this._prevCarPos.x;
+      const dcy = car.position.y - this._prevCarPos.y;
+      const dcz = car.position.z - this._prevCarPos.z;
+      if (dcx * dcx + dcy * dcy + dcz * dcz < 36) {
+        this.currentPos.x += dcx;
+        this.currentPos.y += dcy;
+        this.currentPos.z += dcz;
+        this.currentLook.x += dcx;
+        this.currentLook.y += dcy;
+        this.currentLook.z += dcz;
+      }
+    }
+    this._prevCarPos.copy(car.position);
+    this._hasPrevCar = true;
+
     // If obstructed close to wall/ceiling, respond rapidly so camera never tunnels through geometry
     const wasClamped = this._clampedDesired.distanceToSquared(this._rawDesired) > 0.04;
     const posStiffness = wasClamped ? 220 : 120;
@@ -275,7 +296,7 @@ export class CameraRig {
 
     this._desiredLook.set(
       car.position.x + this.followDir.x * kin.lookAheadDist + rightX * smoothApex,
-      car.position.y + 1.28 + clampVerticalPitchOffset(this._fwd.y),
+      car.position.y + 1.16 + clampVerticalPitchOffset(this._fwd.y),
       car.position.z + this.followDir.z * kin.lookAheadDist + rightZ * smoothApex
     );
     stepSpringDamperVec3(this.currentLook, this.lookVel, this._desiredLook, 185, 0.95, safeDt);
