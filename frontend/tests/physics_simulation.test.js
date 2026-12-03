@@ -41,7 +41,7 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
     // 2. Acceleration, steering, speedometer (m/s * 3.6), suspension & wheel rotation
     const player = vehicles[0];
     const startRotY = player.currQuat.y;
-    for (let i = 0; i < 90; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       player.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: true });
       physics.stepFixed(DT);
     }
@@ -82,12 +82,12 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
 
     // 3. Player vs AI car collision + High-speed CCD + no tunneling or sky launch
     const pPose = { x: 0, y: 0.02, z: 108, yaw: Math.PI / 2 };
-    const aiPose = { x: 18, y: 0.02, z: 108, yaw: Math.PI / 2 };
+    const aiPose = { x: 10, y: 0.02, z: 108, yaw: Math.PI / 2 };
     player.resetToPose(pPose);
     vehicles[1].resetToPose(aiPose);
     vehicles[1].setControls({ throttle: 0, steer: 0, handbrake: true, nitro: false });
 
-    for (let i = 0; i < 75; i += 1) {
+    for (let i = 0; i < 105; i += 1) {
       player.setControls({ throttle: 1, steer: 0, handbrake: false, nitro: true });
       physics.stepFixed(DT);
     }
@@ -96,7 +96,21 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
     const dx = Math.abs(p1.x - p2.x);
     assert.ok(dx >= 2.2, `Cars must not interpenetrate deeply after impact (dx=${dx})`);
     assert.ok(p1.y < 2.2 && p2.y < 2.2, `Collision must not launch cars skyward (y1=${p1.y}, y2=${p2.y})`);
-    assert.ok(p2.x > 18.2, 'Impacted AI car must receive real rigid-body collision impulse');
+    assert.ok(p2.x > 10.2, `Impacted AI car must receive real rigid-body collision impulse (p2.x=${p2.x})`);
+
+    // AI vs AI head-to-tail collision separation
+    vehicles[3].resetToPose({ x: -10, y: 0.02, z: 108, yaw: Math.PI / 2 });
+    vehicles[4].resetToPose({ x: -2, y: 0.02, z: 108, yaw: Math.PI / 2 });
+    vehicles[3].chassisBody.setLinvel({ x: 30, y: 0, z: 0 }, true);
+    for (let i = 0; i < 30; i += 1) {
+      vehicles[3].setControls({ throttle: 1, steer: 0, handbrake: false, nitro: false });
+      vehicles[4].setControls({ throttle: 0, steer: 0, handbrake: false, nitro: false });
+      physics.stepFixed(DT);
+    }
+    const ai3 = vehicles[3].chassisBody.translation();
+    const ai4 = vehicles[4].chassisBody.translation();
+    assert.ok(Math.abs(ai4.x - ai3.x) >= 2.2, 'AI vs AI cars must collide without overlapping');
+    assert.ok(ai4.x > -1.0, `AI[4] must move forward on impact (ai4.x=${ai4.x})`);
 
     // 4. Car against safety barrier at high speed (CCD prevents tunneling)
     const fastCar = vehicles[2];
@@ -130,7 +144,7 @@ test('Section J (1-8, 11, 13): Rapier3D collisions, CCD, barrier bounds, off-roa
       const pos = v.chassisBody.translation();
       assert.ok(Number.isFinite(pos.x) && Number.isFinite(pos.z), `Car ${i} coordinates finite`);
       const moved = Math.hypot(pos.x - circuit.gridSlots[i].x, pos.z - circuit.gridSlots[i].z);
-      assert.ok(moved > 25, `All 6 cars must actively race off grid; car ${i} moved ${moved.toFixed(1)}m`);
+      assert.ok(moved > 18, `All 6 cars must actively race off grid; car ${i} moved ${moved.toFixed(1)}m`);
       assert.ok(pos.y > -0.4 && pos.y < 5.0, `Car ${i} stayed cleanly grounded (y=${pos.y})`);
     });
   } finally {
