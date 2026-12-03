@@ -2,9 +2,40 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 
 export const QUALITY_PRESETS = Object.freeze({
-  low: { label: 'LOW', maxDpr: 1.0, shadowSize: 1024, shadows: true, envIntensity: 0.85, fogDensity: 0.0018 },
-  medium: { label: 'MEDIUM', maxDpr: 1.4, shadowSize: 2048, shadows: true, envIntensity: 1.0, fogDensity: 0.0015 },
-  high: { label: 'HIGH', maxDpr: 1.75, shadowSize: 2048, shadows: true, envIntensity: 1.15, fogDensity: 0.0013 },
+  low: { label: 'LOW', maxDpr: 0.9, shadowSize: 1024, shadows: true, envIntensity: 0.85, fogDensity: 0.00105 },
+  medium: { label: 'MEDIUM', maxDpr: 1.1, shadowSize: 1024, shadows: true, envIntensity: 1.0, fogDensity: 0.00086 },
+  high: { label: 'HIGH', maxDpr: 1.35, shadowSize: 1024, shadows: true, envIntensity: 1.15, fogDensity: 0.00072 },
+});
+
+export const LIGHTING_THEMES = Object.freeze({
+  daylight: {
+    label: 'DAYLIGHT',
+    topColor: 0x1b4d89,
+    horizonColor: 0xb4d2e8,
+    groundColor: 0x3a4932,
+    sunColor: 0xfff3de,
+    fogColor: 0xb6cde0,
+    sunDir: [0.42, 0.72, 0.36],
+    sunIntensity: 2.95,
+    hemiSky: 0xc2e2ff,
+    hemiGround: 0x3b482e,
+    hemiIntensity: 0.78,
+    exposure: 1.08,
+  },
+  sunset: {
+    label: 'SUNSET',
+    topColor: 0x2b244d,
+    horizonColor: 0xf48c5b,
+    groundColor: 0x2e231c,
+    sunColor: 0xffa65c,
+    fogColor: 0xe69c78,
+    sunDir: [-0.72, 0.24, -0.45],
+    sunIntensity: 3.1,
+    hemiSky: 0xffcca3,
+    hemiGround: 0x2e2420,
+    hemiIntensity: 0.56,
+    exposure: 1.08,
+  },
 });
 
 function createFallbackSkyDome() {
@@ -102,14 +133,18 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
   hemiLight.position.set(0, 140, 0);
   scene.add(hemiLight);
 
-  // Illuminated south-east afternoon sun casting crisp reflections without shadowing pit starting grid
-  const sunDir = new THREE.Vector3(0.54, 0.62, -0.38).normalize();
-  const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.85);
+  // Illuminated afternoon sun casting crisp stadium & car shadows without darkening pit grid
+  let currentLighting = 'daylight';
+  let hasHdrBg = false;
+  let lastShadowX = 0;
+  let lastShadowZ = 108;
+  const sunDir = new THREE.Vector3(...LIGHTING_THEMES.daylight.sunDir).normalize();
+  const sunLight = new THREE.DirectionalLight(LIGHTING_THEMES.daylight.sunColor, LIGHTING_THEMES.daylight.sunIntensity);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
-  sunLight.shadow.camera.near = 12;
-  sunLight.shadow.camera.far = 280;
-  const span = 58;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 360;
+  const span = 76;
   sunLight.shadow.camera.left = -span;
   sunLight.shadow.camera.right = span;
   sunLight.shadow.camera.top = span;
@@ -123,18 +158,45 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     58,
     window.innerWidth / Math.max(1, window.innerHeight),
     0.15,
-    1100
+    1400
   );
 
   const updateSunTarget = (x, z) => {
+    lastShadowX = x;
+    lastShadowZ = z;
     const snap = 0.5;
     const sx = Math.round(x / snap) * snap;
     const sz = Math.round(z / snap) * snap;
     sunLight.target.position.set(sx, 0, sz);
-    sunLight.position.set(sx + sunDir.x * 130, sunDir.y * 130, sz + sunDir.z * 130);
+    sunLight.position.set(sx + sunDir.x * 160, sunDir.y * 160, sz + sunDir.z * 160);
     sunLight.target.updateMatrixWorld();
   };
   updateSunTarget(0, 108);
+
+  const setLightingMode = (mode = 'daylight') => {
+    const theme = LIGHTING_THEMES[mode] || LIGHTING_THEMES.daylight;
+    currentLighting = LIGHTING_THEMES[mode] ? mode : 'daylight';
+    sunDir.set(...theme.sunDir).normalize();
+    sunLight.color.setHex(theme.sunColor);
+    sunLight.intensity = theme.sunIntensity;
+    hemiLight.color.setHex(theme.hemiSky);
+    hemiLight.groundColor.setHex(theme.hemiGround);
+    hemiLight.intensity = theme.hemiIntensity;
+    scene.fog.color.setHex(theme.fogColor);
+    renderer.toneMappingExposure = theme.exposure;
+
+    sky.uniforms.uTopColor.value.setHex(theme.topColor);
+    sky.uniforms.uHorizonColor.value.setHex(theme.horizonColor);
+    sky.uniforms.uGroundColor.value.setHex(theme.groundColor);
+    sky.uniforms.uSunColor.value.setHex(theme.sunColor);
+    sky.uniforms.uSunDir.value.copy(sunDir);
+
+    // Use sculpted horizon/sunset gradient dome when Sunset mode is active; HDR sky when Daylight
+    sky.mesh.visible = currentLighting === 'sunset' || !hasHdrBg;
+    scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
+    updateSunTarget(lastShadowX, lastShadowZ);
+    return currentLighting;
+  };
 
   const loadEnvironmentHDRI = async (url = './environments/qwantani_afternoon_puresky_1k.hdr') => {
     try {
@@ -148,10 +210,11 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
 
       scene.environment = hdrRT.texture;
       scene.background = hdrTexture;
-      scene.environmentIntensity = preset.envIntensity;
+      hasHdrBg = true;
+      scene.environmentIntensity = preset.envIntensity * (currentLighting === 'sunset' ? 0.68 : 1.0);
 
-      // Remove fallback shader sky dome once real HDR background renders
-      sky.mesh.visible = false;
+      // Keep gradient sky visible during Sunset mode; use HDR background in Daylight mode
+      sky.mesh.visible = currentLighting === 'sunset';
       return true;
     } catch (err) {
       console.warn('HDRI load fallback to procedural sky:', err);
@@ -200,6 +263,10 @@ export function createRenderEngine(canvas, initialQuality = 'high') {
     camera,
     sunLight,
     loadEnvironmentHDRI,
+    setLightingMode,
+    getLightingMode() {
+      return currentLighting;
+    },
     setQuality,
     getQuality() {
       return currentQuality;

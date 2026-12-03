@@ -43,7 +43,7 @@ export function solveAIControls({
 
   const steer = clamp(angleErr * 1.45, -1, 1);
 
-  const latGripAccel = 14.5 * aggression;
+  const latGripAccel = 18.5 * aggression;
   const safeCornerSpeed =
     maxCornerCurvature > 0.004
       ? Math.min(maxSpeedMs, Math.sqrt(latGripAccel / maxCornerCurvature))

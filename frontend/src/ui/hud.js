@@ -1,7 +1,7 @@
 import { TRACK_PRESETS } from '../tracks/circuit.js';
 import { PAINT_SWATCHES, SPORTS_CARS, getCarSpec } from '../vehicles/carSpecs.js';
 import { renderAnalogSpeedometer } from './speedometer.js';
-import { computeTrackMapBounds, renderTrackMap } from './trackMap.js';
+import { computeTrackMapBounds, renderCircuitPreview, renderTrackMap } from './trackMap.js';
 
 export function formatRaceTime(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '--:--.--';
@@ -21,10 +21,14 @@ export class GameHUD {
     this.selectedTrackId = TRACK_PRESETS[0].id;
     this.selectedLaps = 3;
     this.selectedQuality = 'high';
+    this.selectedLighting = 'daylight';
+    this.menuCameraMode = 'showroom';
     this.fpsVisible = false;
     this.fullMapVisible = false;
     this.minimapBounds = null;
     this.toastTimer = 0;
+    this._uiRedrawAcc = 0;
+    this._lastLeaderboardSig = '';
 
     this.personalBestMs = this._loadPersonalBest();
 
@@ -113,7 +117,13 @@ export class GameHUD {
           </div>
 
           <div class="showroom-session-dock">
-            <span class="dock-mini-label">SELECT CIRCUIT</span>
+            <div class="session-head-row">
+              <span class="dock-mini-label">SELECT CIRCUIT</span>
+              <div class="session-toggles">
+                <button id="btn-menu-cam" type="button" class="mini-chip-btn">AERIAL VIEW</button>
+                <button id="btn-lighting" type="button" class="mini-chip-btn">DAYLIGHT</button>
+              </div>
+            </div>
             <div id="track-grid" class="pill-row track-row">
               ${TRACK_PRESETS.map(
                 (t) => `
@@ -121,6 +131,9 @@ export class GameHUD {
                   ${t.shortName}
                 </button>`
               ).join('')}
+            </div>
+            <div class="menu-map-box">
+              <canvas id="menu-map-canvas" width="220" height="104"></canvas>
             </div>
             <div class="pill-row session-subrow">
               <button type="button" class="pill-opt active" data-laps="3">3 LAPS</button>
@@ -365,6 +378,20 @@ export class GameHUD {
       btn.addEventListener('click', () => handleQualitySelect(btn.dataset.pauseQual));
     });
 
+    document.getElementById('btn-menu-cam')?.addEventListener('click', (e) => {
+      this.menuCameraMode = this.menuCameraMode === 'showroom' ? 'overhead' : 'showroom';
+      e.currentTarget.textContent = this.menuCameraMode === 'overhead' ? 'CAR SHOWROOM' : 'AERIAL VIEW';
+      e.currentTarget.classList.toggle('active', this.menuCameraMode === 'overhead');
+      this.callbacks.onMenuCamChange?.(this.menuCameraMode);
+    });
+
+    document.getElementById('btn-lighting')?.addEventListener('click', (e) => {
+      this.selectedLighting = this.selectedLighting === 'daylight' ? 'sunset' : 'daylight';
+      e.currentTarget.textContent = this.selectedLighting.toUpperCase();
+      e.currentTarget.classList.toggle('active', this.selectedLighting === 'sunset');
+      this.callbacks.onLightingChange?.(this.selectedLighting);
+    });
+
     document.getElementById('btn-tc')?.addEventListener('click', () => {
       this.callbacks.onTractionToggle?.();
     });
@@ -444,6 +471,10 @@ export class GameHUD {
     if (fmTitle) fmTitle.textContent = `${trackName.toUpperCase()} — LIVE TRACK MAP`;
     const trackLabel = document.getElementById('menu-track-label');
     if (trackLabel) trackLabel.textContent = trackName.toUpperCase();
+  }
+
+  updateMenuCircuitPreview(circuit) {
+    renderCircuitPreview(document.getElementById('menu-map-canvas'), circuit);
   }
 
   toggleFullMap(forceState) {
@@ -573,19 +604,25 @@ export class GameHUD {
 
     const lbEl = document.getElementById('leaderboard-card');
     if (lbEl) {
-      lbEl.innerHTML = snapshot.standings
-        .map((r) => {
-          const hex = `#${(Number(r.paintHex) || 0xe11d48).toString(16).padStart(6, '0')}`;
-          return `
-            <div class="lb-row ${r.isPlayer ? 'player' : ''}">
-              <span><i class="lb-swatch" style="background:${hex}"></i>P${r.rank} ${r.name}</span>
-              <span>L${r.lap}</span>
-            </div>`;
-        })
-        .join('');
+      const sig = snapshot.standings.map((r) => `${r.id}:${r.lap}:${r.rank}`).join('|');
+      if (sig !== this._lastLeaderboardSig) {
+        this._lastLeaderboardSig = sig;
+        lbEl.innerHTML = snapshot.standings
+          .map((r) => {
+            const hex = `#${(Number(r.paintHex) || 0xe11d48).toString(16).padStart(6, '0')}`;
+            return `
+              <div class="lb-row ${r.isPlayer ? 'player' : ''}">
+                <span><i class="lb-swatch" style="background:${hex}"></i>P${r.rank} ${r.name}</span>
+                <span>L${r.lap}</span>
+              </div>`;
+          })
+          .join('');
+      }
     }
 
-    if (circuit) {
+    this._uiRedrawAcc += dt;
+    if (circuit && this._uiRedrawAcc >= 0.032) {
+      this._uiRedrawAcc = 0;
       if (!this.minimapBounds) {
         this.minimapBounds = computeTrackMapBounds(circuit.samples);
       }

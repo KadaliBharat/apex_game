@@ -1,0 +1,886 @@
+import * as THREE from 'three';
+import { createTimingBoardTexture } from './pbrTextures.js';
+import { seededRand } from './circuitData.js';
+
+/**
+ * Merges an array of indexed/non-indexed BufferGeometries with matching attributes into one BufferGeometry,
+ * tagging a per-vertex `aArmMask` scalar attribute so shaders animate cheering arms & swaying heads cleanly.
+ */
+function mergePartGeometries(parts) {
+  let totalVerts = 0;
+  const nonIndexed = parts.map(({ geo, armMask = 0 }) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    totalVerts += g.attributes.position.count;
+    return { g, armMask };
+  });
+
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  const arm = new Float32Array(totalVerts);
+
+  let offset = 0;
+  for (const { g, armMask } of nonIndexed) {
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    pos.set(p.array, offset * 3);
+    norm.set(n.array, offset * 3);
+    arm.fill(armMask, offset, offset + p.count);
+    offset += p.count;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  merged.setAttribute('aArmMask', new THREE.BufferAttribute(arm, 1));
+  return merged;
+}
+
+/**
+ * Seated spectator silhouette (~36 tris): seat legs/laps, torso, head, cap, relaxed watching arms.
+ */
+function createSeatedSpectatorGeo() {
+  const legs = new THREE.BoxGeometry(0.42, 0.36, 0.44);
+  legs.translate(0, 0.18, 0.08);
+  const torso = new THREE.BoxGeometry(0.44, 0.56, 0.28);
+  torso.translate(0, 0.58, -0.02);
+  const head = new THREE.IcosahedronGeometry(0.145, 0);
+  head.translate(0, 0.99, 0.0);
+  const cap = new THREE.BoxGeometry(0.24, 0.06, 0.28);
+  cap.translate(0, 1.07, 0.05);
+  const armL = new THREE.BoxGeometry(0.11, 0.38, 0.11);
+  armL.rotateZ(-0.12);
+  armL.translate(-0.26, 0.56, 0.04);
+  const armR = new THREE.BoxGeometry(0.11, 0.38, 0.11);
+  armR.rotateZ(0.12);
+  armR.translate(0.26, 0.56, 0.04);
+
+  return mergePartGeometries([
+    { geo: legs, armMask: 0.0 },
+    { geo: torso, armMask: 0.25 },
+    { geo: head, armMask: 0.35 },
+    { geo: cap, armMask: 0.35 },
+    { geo: armL, armMask: 0.55 },
+    { geo: armR, armMask: 0.55 },
+  ]);
+}
+
+/**
+ * Standing watching spectator silhouette (~40 tris) with arms at sides or clapping.
+ */
+function createStandingWatchingGeo() {
+  const legs = new THREE.BoxGeometry(0.38, 0.74, 0.26);
+  legs.translate(0, 0.37, 0);
+  const torso = new THREE.BoxGeometry(0.46, 0.58, 0.28);
+  torso.translate(0, 1.02, 0);
+  const head = new THREE.IcosahedronGeometry(0.15, 0);
+  head.translate(0, 1.44, 0);
+  const armL = new THREE.BoxGeometry(0.11, 0.46, 0.11);
+  armL.rotateZ(-0.08);
+  armL.translate(-0.28, 0.96, 0.04);
+  const armR = new THREE.BoxGeometry(0.11, 0.46, 0.11);
+  armR.rotateZ(0.08);
+  armR.translate(0.28, 0.96, 0.04);
+
+  return mergePartGeometries([
+    { geo: legs, armMask: 0.0 },
+    { geo: torso, armMask: 0.2 },
+    { geo: head, armMask: 0.35 },
+    { geo: armL, armMask: 0.5 },
+    { geo: armR, armMask: 0.5 },
+  ]);
+}
+
+/**
+ * Standing cheering spectator silhouette (~44 tris): legs, torso, head, caps, and raised cheering V-arms.
+ */
+function createStandingSpectatorGeo() {
+  const legs = new THREE.BoxGeometry(0.38, 0.74, 0.26);
+  legs.translate(0, 0.37, 0);
+  const torso = new THREE.BoxGeometry(0.46, 0.58, 0.28);
+  torso.translate(0, 1.02, 0);
+  const head = new THREE.IcosahedronGeometry(0.15, 0);
+  head.translate(0, 1.44, 0);
+  const armL = new THREE.BoxGeometry(0.11, 0.54, 0.11);
+  armL.rotateZ(0.38);
+  armL.translate(-0.30, 1.44, 0.06);
+  const armR = new THREE.BoxGeometry(0.11, 0.54, 0.11);
+  armR.rotateZ(-0.38);
+  armR.translate(0.30, 1.44, 0.06);
+
+  return mergePartGeometries([
+    { geo: legs, armMask: 0.0 },
+    { geo: torso, armMask: 0.35 },
+    { geo: head, armMask: 0.45 },
+    { geo: armL, armMask: 1.0 },
+    { geo: armR, armMask: 1.0 },
+  ]);
+}
+
+/**
+ * GPU-animated spectator material driven purely by vertex shader (`uCrowdTime`) with zero per-frame CPU uploads.
+ */
+function createAnimatedCrowdMaterial(uniforms) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.76,
+    metalness: 0.04,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCrowdTime = uniforms.uCrowdTime;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         attribute float aArmMask;
+         attribute vec4 aCrowdParam;
+         uniform float uCrowdTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         float wave = uCrowdTime * aCrowdParam.y + aCrowdParam.x;
+         float bounce = max(0.0, sin(wave)) * aCrowdParam.z;
+         float sway = sin(wave * 0.7) * 0.045;
+         float armPump = sin(wave * 2.15) * 0.16 * aArmMask;
+         transformed.y += bounce * (0.06 + 0.16 * aArmMask);
+         transformed.x += (sway + armPump * sign(transformed.x + 0.001));
+         transformed.z += cos(wave * 1.3) * 0.03 * aArmMask;`
+      );
+  };
+  mat.customProgramCacheKey = () => 'apex_crowd_instanced_v1';
+  return mat;
+}
+
+/**
+ * Animated fluttering spectator flag material driven by `uCrowdTime`.
+ */
+function createAnimatedFlagMaterial(uniforms) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.62,
+    side: THREE.DoubleSide,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCrowdTime = uniforms.uCrowdTime;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         attribute vec4 aFlagParam;
+         uniform float uCrowdTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         float edgeMask = clamp(uv.x, 0.0, 1.0);
+         float fWave = sin(uCrowdTime * aFlagParam.y + aFlagParam.x + uv.x * 5.2);
+         transformed.z += fWave * 0.18 * edgeMask;
+         transformed.y += cos(uCrowdTime * aFlagParam.y * 0.8 + aFlagParam.x) * 0.08 * edgeMask;`
+      );
+  };
+  mat.customProgramCacheKey = () => 'apex_crowd_flag_v1';
+  return mat;
+}
+
+/**
+ * Generates seating & standing spectator placements across a grandstand and records
+ * them cleanly into unified global seated/cheering/flag arrays for batched GPU instancing.
+ */
+function buildGrandstandArchitecture(
+  parent,
+  {
+    x,
+    y = 0,
+    z,
+    rotY = 0,
+    width = 96,
+    tiers = 11,
+    hasRoof = true,
+    hasJumbotron = false,
+    hasCables = false,
+    crowdCollectors,
+    ledTex,
+  }
+) {
+  const stand = new THREE.Group();
+  stand.position.set(x, y, z);
+  stand.rotation.y = rotY;
+
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.86 });
+  const concDeckMat = new THREE.MeshStandardMaterial({ color: 0x4b5566, roughness: 0.78 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.72 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.48 });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.65 });
+  const seatBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.58 });
+  const stairMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 });
+
+  const tierDepth = 1.65;
+  const tierRise = 0.86;
+  const frontSetback = 1.6;
+
+  // Front podium concrete wall + safety rail overlooking track
+  const podiumWall = new THREE.Mesh(
+    new THREE.BoxGeometry(width + 2, 1.8, 0.8),
+    concreteMat
+  );
+  podiumWall.position.set(0, 0.9, frontSetback - 0.5);
+  podiumWall.castShadow = true;
+  podiumWall.receiveShadow = true;
+  stand.add(podiumWall);
+
+  // Access Stairways dividing grandstand into realistic spectator seating blocks (3–5 bays)
+  const aisleCount = Math.max(3, Math.floor(width / 22));
+  const aisleWidth = 1.85;
+  const aislePositions = [];
+  for (let a = 0; a < aisleCount; a += 1) {
+    const ax = -width * 0.42 + (a / Math.max(1, aisleCount - 1)) * width * 0.84;
+    aislePositions.push(ax);
+  }
+
+  // Concrete stepped risers & seat benches
+  const seatBenches = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(width - 1.5, 0.14, 0.56),
+    seatBaseMat,
+    tiers
+  );
+  const dummy = new THREE.Object3D();
+
+  for (let t = 0; t < tiers; t += 1) {
+    const rz = frontSetback - 1.2 - t * tierDepth;
+    const ry = 1.6 + t * tierRise;
+    const step = new THREE.Mesh(new THREE.BoxGeometry(width, tierRise + 0.45, tierDepth + 0.12), concreteMat);
+    step.position.set(0, ry - 0.45, rz);
+    step.receiveShadow = true;
+    stand.add(step);
+
+    dummy.position.set(0, ry + 0.08, rz + 0.12);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    seatBenches.setMatrixAt(t, dummy.matrix);
+  }
+  seatBenches.instanceMatrix.needsUpdate = true;
+  stand.add(seatBenches);
+
+  // Diagonal stepped stair ramps & side wall fascias
+  const totalDepth = tiers * tierDepth;
+  const totalHeight = 1.6 + tiers * tierRise;
+  const diagLen = Math.hypot(totalDepth, totalHeight - 1.6);
+  const diagPitch = Math.atan2(totalHeight - 1.6, totalDepth);
+
+  for (const ax of aislePositions) {
+    const stairStrip = new THREE.Mesh(new THREE.BoxGeometry(aisleWidth, 0.16, diagLen), stairMat);
+    stairStrip.position.set(ax, 1.65 + (totalHeight - 1.6) * 0.5, frontSetback - 1.2 - totalDepth * 0.5);
+    stairStrip.rotation.x = -diagPitch;
+    stand.add(stairStrip);
+
+    const handrail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.65, diagLen), railMat);
+    handrail.position.set(ax, 2.25 + (totalHeight - 1.6) * 0.5, frontSetback - 1.2 - totalDepth * 0.5);
+    handrail.rotation.x = -diagPitch;
+    stand.add(handrail);
+  }
+
+  // Rear structural facade wall & VIP hospitality box gallery behind top tier
+  const rearZ = frontSetback - 1.5 - totalDepth;
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(width + 2, totalHeight + 3.2, 1.4), concDeckMat);
+  backWall.position.set(0, (totalHeight + 3.2) * 0.5, rearZ - 0.6);
+  backWall.castShadow = true;
+  backWall.receiveShadow = true;
+  stand.add(backWall);
+
+  // Entrance Vomitories / Access Corridors mid-tier
+  const corridorDark = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.9 });
+  for (const ax of aislePositions) {
+    const vomitory = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 1.5), corridorDark);
+    vomitory.position.set(ax, 1.8 + Math.floor(tiers * 0.35) * tierRise, frontSetback - 1.2 - Math.floor(tiers * 0.35) * tierDepth - 0.4);
+    stand.add(vomitory);
+  }
+
+  // Side stair containment walls
+  for (const sgn of [-1, 1]) {
+    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.75, totalHeight * 0.95, totalDepth + 2.5), concreteMat);
+    sideWall.position.set(sgn * (width * 0.5 + 0.35), totalHeight * 0.48, frontSetback - 1.0 - totalDepth * 0.5);
+    stand.add(sideWall);
+  }
+
+  // Cantilevered Steel Roof Canopy + Tension Truss Cables + Stadium Floodlight Pods (inspired by Reference 2)
+  if (hasRoof) {
+    const roofY = totalHeight + 4.8;
+    const roofDepth = totalDepth + 7.5;
+    const roofCenterZ = frontSetback + 1.4 - roofDepth * 0.5;
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(width + 5, 0.55, roofDepth), roofMat);
+    canopy.position.set(0, roofY, roofCenterZ);
+    canopy.rotation.x = 0.085;
+    canopy.castShadow = true;
+    stand.add(canopy);
+
+    // Underside exposed steel truss ribs & edge floodlight housings
+    const bayCount = Math.max(4, Math.floor(width / 14));
+    for (let b = 0; b <= bayCount; b += 1) {
+      const bx = -width * 0.48 + (b / bayCount) * width * 0.96;
+      const rearCol = new THREE.Mesh(new THREE.BoxGeometry(0.7, roofY + 1.2, 0.9), steelMat);
+      rearCol.position.set(bx, (roofY + 1.2) * 0.5, rearZ - 0.8);
+      rearCol.castShadow = true;
+      stand.add(rearCol);
+
+      const trussBeam = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, roofDepth - 0.5), steelMat);
+      trussBeam.position.set(bx, roofY - 0.52, roofCenterZ);
+      trussBeam.rotation.x = 0.085;
+      stand.add(trussBeam);
+
+      if (hasCables) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.2, 0.65), steelMat);
+        pylon.position.set(bx, roofY + 2.6, rearZ - 0.8);
+        stand.add(pylon);
+
+        const cableLen = Math.hypot(roofDepth * 0.72, 4.4);
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, cableLen, 5), railMat);
+        cable.position.set(bx, roofY + 1.7, roofCenterZ - roofDepth * 0.14);
+        cable.rotation.x = Math.PI * 0.5 + Math.atan2(4.4, roofDepth * 0.72);
+        stand.add(cable);
+      }
+    }
+
+    // Bright stadium roof-lip LED floodlight strips
+    const lightPodMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xfff3db,
+      emissiveIntensity: 1.85,
+      roughness: 0.2,
+    });
+    const frontRoofLipZ = roofCenterZ + roofDepth * 0.46;
+    for (let b = 0; b < bayCount; b += 1) {
+      const bx = -width * 0.44 + ((b + 0.5) / bayCount) * width * 0.92;
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.42, 0.45), lightPodMat);
+      pod.position.set(bx, roofY + 0.3, frontRoofLipZ);
+      pod.rotation.x = 0.35;
+      stand.add(pod);
+    }
+  }
+
+  // Optional overhead Jumbotron / Live Timing LED Displays mounted above or beside stands
+  if (hasJumbotron && ledTex) {
+    const ledFrame = new THREE.Mesh(new THREE.BoxGeometry(16.5, 8.8, 0.8), steelMat);
+    ledFrame.position.set(0, totalHeight + (hasRoof ? 8.2 : 5.4), rearZ + 1.2);
+    stand.add(ledFrame);
+
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(15.2, 7.6),
+      new THREE.MeshStandardMaterial({
+        map: ledTex,
+        emissiveMap: ledTex,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.65,
+        roughness: 0.35,
+      })
+    );
+    screen.position.set(0, totalHeight + (hasRoof ? 8.2 : 5.4), rearZ + 1.64);
+    stand.add(screen);
+  }
+
+  parent.add(stand);
+
+  // Transform spectator positions inside Stand local coordinates -> World space for unified GPU instancing
+  stand.updateMatrixWorld(true);
+  const localMat = stand.matrixWorld;
+  const worldPos = new THREE.Vector3();
+  const worldQuat = new THREE.Quaternion();
+  stand.getWorldQuaternion(worldQuat);
+
+  const spacingX = 0.72;
+  const cols = Math.floor((width - 2.4) / spacingX);
+
+  for (let t = 0; t < tiers; t += 1) {
+    const rz = frontSetback - 1.15 - t * tierDepth + 0.14;
+    const ry = 1.62 + t * tierRise;
+    for (let c = 0; c < cols; c += 1) {
+      const sx = -width * 0.48 + 0.9 + c * spacingX;
+      // Leave clean clear stairways down the aisles
+      if (aislePositions.some((ax) => Math.abs(sx - ax) < aisleWidth * 0.56)) continue;
+
+      // Occasional empty seat gap (12%) so crowd density looks realistic rather than brick-solid
+      const r = seededRand(c * 131 + t * 97 + Math.round(x + z), 19);
+      if (r < 0.12) continue;
+
+      const jitterX = (seededRand(c, t + 7) - 0.5) * 0.14;
+      const jitterZ = (seededRand(c, t + 13) - 0.5) * 0.1;
+      localPosToWorld(localMat, sx + jitterX, ry, rz + jitterZ, worldPos);
+
+      const isCheering = r > 0.84;
+      const isStanding = r > 0.68 || t === 0;
+      const scale = 0.92 + seededRand(c + t, 37) * 0.18;
+      const yawJitter = (seededRand(c * 3, t + 41) - 0.5) * 0.28;
+
+      const bucket = isCheering
+        ? crowdCollectors.cheering
+        : isStanding
+          ? crowdCollectors.watching
+          : crowdCollectors.seated;
+      bucket.push({
+        pos: worldPos.clone(),
+        quat: worldQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawJitter)),
+        scale,
+        seed: c * 37 + t * 19 + Math.round(Math.abs(x + z)),
+      });
+
+      // Add occasional waving team flags in cheering rows
+      if (isStanding && seededRand(c * 17, t + 53) > 0.945) {
+        crowdCollectors.flags.push({
+          pos: worldPos.clone().add(new THREE.Vector3(0, 1.55 * scale, 0)),
+          quat: worldQuat.clone(),
+          seed: c * 59 + t * 23,
+        });
+      }
+    }
+  }
+}
+
+function localPosToWorld(mat, lx, ly, lz, out) {
+  out.set(lx, ly, lz).applyMatrix4(mat);
+}
+
+/**
+ * Generates comprehensive Motorsport Stadium Architecture, Multi-Bay Pit Building, VIP Suites,
+ * Race Control Tower, Paddock Fleet, Twin Foro Sol Stadium Bowl, and 6,000+ GPU-animated Spectators.
+ */
+export function buildStadiumAndCrowds(group, samples, preset, pbr, sponsorTextures) {
+  const ledTex = createTimingBoardTexture(512, 256);
+  const crowdUniforms = { uCrowdTime: { value: 0 } };
+  const crowdCollectors = { seated: [], watching: [], cheering: [], flags: [] };
+
+  // -------------------------------------------------------------------------
+  // 1. Paddock Apron, Concrete Pit Wall, 8-Bay Pit Complex, VIP Deck & Tower
+  // -------------------------------------------------------------------------
+  const apronGeo = new THREE.PlaneGeometry(212, 54);
+  apronGeo.rotateX(-Math.PI / 2);
+  const apron = new THREE.Mesh(
+    apronGeo,
+    new THREE.MeshStandardMaterial({
+      map: pbr?.asphalt?.map || null,
+      color: 0x545b66,
+      roughness: 0.85,
+    })
+  );
+  apron.position.set(2, 0.018, 144);
+  apron.receiveShadow = true;
+  group.add(apron);
+
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: pbr?.concrete?.map || null,
+    normalMap: pbr?.concrete?.normalMap || null,
+    color: 0xcbd5e1,
+    roughness: 0.74,
+  });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x222c3d, roughness: 0.44, metalness: 0.62 });
+  const whiteTrim = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4 });
+  const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 });
+  const bayDark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78 });
+  const vipGlass = new THREE.MeshPhysicalMaterial({
+    color: 0x0d2137,
+    roughness: 0.08,
+    metalness: 0.25,
+    clearcoat: 1.0,
+    envMapIntensity: 1.6,
+  });
+
+  // Main Pit Concrete Dividing Wall along Z = 119.2 (separating Pit Straight & Pit Lane)
+  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(162, 1.18, 0.82), concreteMat);
+  pitWall.position.set(4, 0.59, 119.2);
+  pitWall.castShadow = true;
+  pitWall.receiveShadow = true;
+  group.add(pitWall);
+
+  // Team Pit Wall Timing Stands along Z = 120.2
+  for (let p = 0; p < 6; p += 1) {
+    const px = -46 + p * 22;
+    const standPod = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.2, 1.8), darkMetal);
+    standPod.position.set(px, 1.1, 120.4);
+    standPod.castShadow = true;
+    group.add(standPod);
+    const roofPod = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.24, 2.4), whiteTrim);
+    roofPod.position.set(px, 2.6, 120.2);
+    group.add(roofPod);
+  }
+
+  // 8-Bay Multi-Story Pit Garages + Upper VIP Hospitality Suite Terrace
+  const pitBuilding = new THREE.Group();
+  pitBuilding.position.set(4, 0, 144);
+
+  const lowerShell = new THREE.Mesh(new THREE.BoxGeometry(148, 5.4, 15.5), darkMetal);
+  lowerShell.position.set(0, 2.7, 0);
+  lowerShell.castShadow = true;
+  lowerShell.receiveShadow = true;
+  pitBuilding.add(lowerShell);
+
+  for (let b = 0; b < 8; b += 1) {
+    const bx = -62 + b * 17.6;
+    const door = new THREE.Mesh(new THREE.BoxGeometry(12.4, 3.8, 0.45), bayDark);
+    door.position.set(bx, 1.9, -7.8);
+    pitBuilding.add(door);
+
+    const doorLight = new THREE.Mesh(
+      new THREE.BoxGeometry(12.0, 0.25, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0xfff5dc, emissiveIntensity: 1.4 })
+    );
+    doorLight.position.set(bx, 4.15, -7.85);
+    pitBuilding.add(doorLight);
+  }
+
+  // Upper 2nd-floor VIP Lounge Glass Gallery & Balconies
+  const vipFloor = new THREE.Mesh(new THREE.BoxGeometry(152, 0.55, 19.5), whiteTrim);
+  vipFloor.position.set(0, 5.6, -1.5);
+  vipFloor.castShadow = true;
+  pitBuilding.add(vipFloor);
+
+  const vipLounge = new THREE.Mesh(new THREE.BoxGeometry(142, 3.8, 13.5), vipGlass);
+  vipLounge.position.set(0, 7.8, 0.5);
+  pitBuilding.add(vipLounge);
+
+  const vipRoof = new THREE.Mesh(new THREE.BoxGeometry(156, 0.72, 22), whiteTrim);
+  vipRoof.position.set(0, 10.1, -2.0);
+  vipRoof.castShadow = true;
+  pitBuilding.add(vipRoof);
+
+  const redFascia = new THREE.Mesh(new THREE.BoxGeometry(156, 0.42, 0.35), redAccent);
+  redFascia.position.set(0, 10.22, -13.0);
+  pitBuilding.add(redFascia);
+  group.add(pitBuilding);
+
+  // Add VIP terrace spectators overlooking pit lane from balcony deck (Y=5.9, Z=133.5)
+  for (let v = 0; v < 85; v += 1) {
+    const vx = -68 + v * 1.7 + (seededRand(v, 3) - 0.5) * 0.4;
+    const isCheer = seededRand(v, 11) > 0.76;
+    const targetList = isCheer ? crowdCollectors.cheering : crowdCollectors.watching;
+    targetList.push({
+      // For VIP balcony row overlooking +Z track vs -Z pit
+      pos: new THREE.Vector3(vx, 5.88, 133.5 + (seededRand(v, 5) - 0.5) * 0.5),
+      quat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
+      scale: 0.94 + seededRand(v, 9) * 0.14,
+      seed: v * 13,
+    });
+  }
+
+  // Multi-Story Race Control & Media Center Tower beside Pit Entry
+  const rcTower = new THREE.Group();
+  rcTower.position.set(-84, 0, 146);
+  const rcPodium = new THREE.Mesh(new THREE.BoxGeometry(14, 15, 11), darkMetal);
+  rcPodium.position.set(0, 7.5, 0);
+  rcPodium.castShadow = true;
+  rcTower.add(rcPodium);
+
+  const rcDeck = new THREE.Mesh(new THREE.BoxGeometry(18, 4.6, 14), vipGlass);
+  rcDeck.position.set(0, 17.2, -0.8);
+  rcTower.add(rcDeck);
+
+  const rcCap = new THREE.Mesh(new THREE.BoxGeometry(19.5, 0.65, 15.5), whiteTrim);
+  rcCap.position.set(0, 19.8, -0.8);
+  rcTower.add(rcCap);
+
+  const rcRadar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.35, 6.2, 8), whiteTrim);
+  rcRadar.position.set(0, 23.0, 0);
+  rcTower.add(rcRadar);
+  group.add(rcTower);
+
+  // Tall Illuminated Timing Totem at Start/Finish (X=54, Z=122.5)
+  if (ledTex) {
+    const totem = new THREE.Mesh(new THREE.BoxGeometry(0.85, 14.5, 4.4), darkMetal);
+    totem.position.set(54, 7.25, 123.5);
+    totem.castShadow = true;
+    group.add(totem);
+
+    const screenMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.1, 7.6),
+      new THREE.MeshStandardMaterial({
+        map: ledTex,
+        emissiveMap: ledTex,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.72,
+      })
+    );
+    screenMesh.position.set(53.52, 9.6, 123.5);
+    screenMesh.rotation.y = -Math.PI / 2;
+    group.add(screenMesh);
+  }
+
+  // Parked Paddock Team Transporters & Support Vehicles behind Pit Building (Z=158)
+  const truckBodyGeo = new THREE.BoxGeometry(12.5, 3.6, 2.5);
+  const cabGeo = new THREE.BoxGeometry(2.8, 2.8, 2.4);
+  const truckColors = [0xdc2626, 0x1d4ed8, 0x16a34a, 0x94a3b8, 0xf8fafc, 0x0f172a];
+  const trailerInst = new THREE.InstancedMesh(
+    truckBodyGeo,
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42 }),
+    6
+  );
+  const cabInst = new THREE.InstancedMesh(cabGeo, whiteTrim, 6);
+  const dObj = new THREE.Object3D();
+  for (let i = 0; i < 6; i += 1) {
+    const tx = -54 + i * 22;
+    dObj.position.set(tx, 1.85, 160);
+    dObj.rotation.set(0, 0.08 * (i % 2 === 0 ? 1 : -1), 0);
+    dObj.updateMatrix();
+    trailerInst.setMatrixAt(i, dObj.matrix);
+    trailerInst.setColorAt(i, new THREE.Color(truckColors[i]));
+
+    dObj.position.set(tx - 7.8, 1.45, 160);
+    dObj.updateMatrix();
+    cabInst.setMatrixAt(i, dObj.matrix);
+  }
+  trailerInst.instanceMatrix.needsUpdate = true;
+  if (trailerInst.instanceColor) trailerInst.instanceColor.needsUpdate = true;
+  cabInst.instanceMatrix.needsUpdate = true;
+  trailerInst.castShadow = true;
+  group.add(trailerInst, cabInst);
+
+  // -------------------------------------------------------------------------
+  // 2. Covered Mega Grandstands & Twin Stadium Bowl Complex
+  // -------------------------------------------------------------------------
+  // Main Straight North Covered Mega Grandstand overlooking Start/Finish (front faces +Z track)
+  buildGrandstandArchitecture(group, {
+    x: -6,
+    y: 0,
+    z: 78,
+    rotY: 0,
+    width: 122,
+    tiers: 11,
+    hasRoof: true,
+    hasJumbotron: true,
+    hasCables: true,
+    crowdCollectors,
+    ledTex,
+  });
+
+  if (preset.hasStadiumBowl) {
+    // Foro Sol Stadium Bowl East Covered Wing (inside infield overlooking Stadium Chicane -X)
+    buildGrandstandArchitecture(group, {
+      x: -102,
+      y: 0.2,
+      z: 36,
+      rotY: -Math.PI * 0.5,
+      width: 78,
+      tiers: 13,
+      hasRoof: true,
+      hasJumbotron: true,
+      hasCables: true,
+      crowdCollectors,
+      ledTex,
+    });
+
+    // Foro Sol Stadium Bowl West Covered Wing (outer perimeter facing East +X across Stadium Chicane)
+    buildGrandstandArchitecture(group, {
+      x: -234,
+      y: 0.4,
+      z: 42,
+      rotY: Math.PI * 0.5,
+      width: 82,
+      tiers: 13,
+      hasRoof: true,
+      hasJumbotron: true,
+      hasCables: true,
+      crowdCollectors,
+      ledTex,
+    });
+
+    // Turn 1 / Turn 2 Hilltop Crest Bleacher Stand (overlooking climbing sweeping section)
+    buildGrandstandArchitecture(group, {
+      x: 256,
+      y: 4.8,
+      z: 26,
+      rotY: -Math.PI * 0.46,
+      width: 68,
+      tiers: 8,
+      hasRoof: true,
+      hasJumbotron: false,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+
+    // Turn 5 Hairpin Hillside Grandstand (Portimao style sweeping ridge stand)
+    buildGrandstandArchitecture(group, {
+      x: 162,
+      y: 3.4,
+      z: -230,
+      rotY: 0.16,
+      width: 74,
+      tiers: 9,
+      hasRoof: true,
+      hasJumbotron: true,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+
+    // Turn 8 Alpine Amphitheater Natural Hillside Spectator Bank (matching Reference 4)
+    buildGrandstandArchitecture(group, {
+      x: -222,
+      y: 6.2,
+      z: -194,
+      rotY: Math.PI * 0.24,
+      width: 64,
+      tiers: 7,
+      hasRoof: false,
+      hasJumbotron: false,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+  } else {
+    // Enhanced Turn 1 & Hairpin Grandstands for Alpine / Tunnel / Canyon circuits
+    buildGrandstandArchitecture(group, {
+      x: 196,
+      y: 1.5,
+      z: 48,
+      rotY: -Math.PI * 0.42,
+      width: 64,
+      tiers: 8,
+      hasRoof: true,
+      hasJumbotron: true,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+    buildGrandstandArchitecture(group, {
+      x: -112,
+      y: 2.2,
+      z: -206,
+      rotY: 0.12,
+      width: 58,
+      tiers: 7,
+      hasRoof: false,
+      hasJumbotron: false,
+      hasCables: false,
+      crowdCollectors,
+      ledTex,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Sponsor Boards cleanly outside perimeter barrier alignment (never straddling tight S-bend peninsulas)
+  // -------------------------------------------------------------------------
+  const boardGeo = new THREE.BoxGeometry(14, 2.8, 0.4);
+  const boardSampleFracs = [0.02, 0.14, 0.34, 0.46, 0.62];
+  boardSampleFracs.forEach((frac, idx) => {
+    const sIdx = Math.floor(frac * samples.length) % samples.length;
+    const s = samples[sIdx];
+    const side = idx % 2 === 0 ? 1 : -1;
+    const hw = s.getBarrierHalfWidth(side) + 3.6;
+    const bx = s.point.x + s.right.x * side * hw;
+    const bz = s.point.z + s.right.z * side * hw;
+    // Verify position does not overlap any neighboring hairpin/chicane leg
+    let minOtherSq = Infinity;
+    for (let k = 0; k < samples.length; k += 2) {
+      const d2 = (bx - samples[k].point.x) ** 2 + (bz - samples[k].point.z) ** 2;
+      if (d2 < minOtherSq) minOtherSq = d2;
+    }
+    if (minOtherSq < (hw - 2.0) ** 2) return;
+    const tex = sponsorTextures[idx % sponsorTextures.length];
+    const mesh = new THREE.Mesh(boardGeo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.46 }));
+    mesh.position.set(bx, s.point.y + 2.2, bz);
+    mesh.rotation.y = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    group.add(mesh);
+  });
+
+  // -------------------------------------------------------------------------
+  // 4. Batched GPU-Instanced Animated Crowd Meshes (~6,000+ Spectators!)
+  // -------------------------------------------------------------------------
+  const shirtPalette = [
+    new THREE.Color(0xdc2626), // Corsa Red
+    new THREE.Color(0x1d4ed8), // Racing Blue
+    new THREE.Color(0xf8fafc), // Crisp White
+    new THREE.Color(0xfacc15), // Paddock Yellow
+    new THREE.Color(0x16a34a), // Racing Green
+    new THREE.Color(0xf97316), // Papaya Orange
+    new THREE.Color(0x334155), // Dark Teamwear
+    new THREE.Color(0x0ea5e9), // Sky Cyan
+  ];
+
+  const crowdMat = createAnimatedCrowdMaterial(crowdUniforms);
+  const instancedCrowdMeshes = [];
+
+  function buildCrowdBatch(geo, items) {
+    if (!items.length) return null;
+    const count = items.length;
+    const params = new Float32Array(count * 4);
+    const instGeo = geo.clone();
+    const dummyObj = new THREE.Object3D();
+    const mesh = new THREE.InstancedMesh(instGeo, crowdMat, count);
+
+    for (let i = 0; i < count; i += 1) {
+      const it = items[i];
+      dummyObj.position.copy(it.pos);
+      dummyObj.quaternion.copy(it.quat);
+      dummyObj.scale.setScalar(it.scale);
+      dummyObj.updateMatrix();
+      mesh.setMatrixAt(i, dummyObj.matrix);
+      mesh.setColorAt(i, shirtPalette[Math.floor(seededRand(it.seed, 91) * shirtPalette.length)]);
+
+      params[i * 4] = seededRand(it.seed, 101) * Math.PI * 2;
+      params[i * 4 + 1] = 2.4 + seededRand(it.seed, 103) * 3.8;
+      params[i * 4 + 2] = 0.35 + seededRand(it.seed, 107) * 0.95;
+      params[i * 4 + 3] = 1.0;
+    }
+
+    instGeo.setAttribute('aCrowdParam', new THREE.InstancedBufferAttribute(params, 4));
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.frustumCulled = false; // Multiple stands around circuit
+    group.add(mesh);
+    instancedCrowdMeshes.push({ mesh, maxCount: count });
+    return mesh;
+  }
+
+  buildCrowdBatch(createSeatedSpectatorGeo(), crowdCollectors.seated);
+  buildCrowdBatch(createStandingWatchingGeo(), crowdCollectors.watching);
+  buildCrowdBatch(createStandingSpectatorGeo(), crowdCollectors.cheering);
+
+  // Fluttering Spectator Team Flags
+  if (crowdCollectors.flags.length > 0) {
+    const fCount = crowdCollectors.flags.length;
+    const flagGeo = new THREE.PlaneGeometry(1.15, 0.72, 6, 1);
+    flagGeo.translate(0.58, 0.36, 0);
+    const flagParams = new Float32Array(fCount * 4);
+    const flagMat = createAnimatedFlagMaterial(crowdUniforms);
+    const flagInst = new THREE.InstancedMesh(flagGeo, flagMat, fCount);
+    const dummyObj = new THREE.Object3D();
+
+    crowdCollectors.flags.forEach((fl, i) => {
+      dummyObj.position.copy(fl.pos);
+      dummyObj.quaternion.copy(fl.quat);
+      dummyObj.scale.setScalar(1.0);
+      dummyObj.updateMatrix();
+      flagInst.setMatrixAt(i, dummyObj.matrix);
+      flagInst.setColorAt(i, shirtPalette[i % shirtPalette.length]);
+      flagParams[i * 4] = seededRand(fl.seed, 201) * Math.PI * 2;
+      flagParams[i * 4 + 1] = 3.8 + seededRand(fl.seed, 203) * 2.6;
+      flagParams[i * 4 + 2] = 1.0;
+      flagParams[i * 4 + 3] = 1.0;
+    });
+    flagGeo.setAttribute('aFlagParam', new THREE.InstancedBufferAttribute(flagParams, 4));
+    flagInst.instanceMatrix.needsUpdate = true;
+    if (flagInst.instanceColor) flagInst.instanceColor.needsUpdate = true;
+    flagInst.frustumCulled = false;
+    group.add(flagInst);
+    instancedCrowdMeshes.push({ mesh: flagInst, maxCount: fCount });
+  }
+
+  const totalSpectators =
+    crowdCollectors.seated.length + crowdCollectors.watching.length + crowdCollectors.cheering.length;
+
+  return {
+    totalSpectators,
+    totalFlags: crowdCollectors.flags.length,
+    update(elapsedSeconds, crowdExcitement = 1.0) {
+      crowdUniforms.uCrowdTime.value = elapsedSeconds * (0.95 + Math.min(0.65, crowdExcitement * 0.35));
+    },
+    setQuality(level) {
+      const ratio = level === 'low' ? 0.32 : level === 'medium' ? 0.65 : 1.0;
+      for (const entry of instancedCrowdMeshes) {
+        entry.mesh.count = Math.max(1, Math.floor(entry.maxCount * ratio));
+      }
+    },
+  };
+}

@@ -101,13 +101,13 @@ export class AIRacerController {
     const laneAlpha = 1 - Math.exp(-3.8 * dt);
     this.dynamicLaneOffset += (avoidOffset - this.dynamicLaneOffset) * laneAlpha;
 
-    // Dynamic look-ahead sample along circuit spline (10m..24m ahead)
+    // Dynamic look-ahead sample along circuit spline (10m..28m ahead)
     const stepLen = this.circuit.totalLength / n;
-    const lookSamples = Math.round(clamp((8 + Math.max(0, speed) * 0.28) / stepLen, 3, 12));
+    const lookSamples = Math.round(clamp((10 + Math.max(0, speed) * 0.28) / stepLen, 3, 14));
     const targetSample = samples[(this.nearestIndex + lookSamples) % n];
 
     // Inside apex hugging proportional to upcoming corner direction
-    const apexShift = -Math.sign(targetSample.signedCurvature) * Math.min(2.6, targetSample.curvature * 58);
+    const apexShift = -Math.sign(targetSample.signedCurvature) * Math.min(2.7, targetSample.curvature * 58);
     const desiredOffset = clamp(
       this.dynamicLaneOffset + apexShift * 0.55,
       -this.circuit.roadHalfWidth * 0.72,
@@ -117,8 +117,8 @@ export class AIRacerController {
     const targetX = targetSample.point.x + targetSample.right.x * desiredOffset;
     const targetZ = targetSample.point.z + targetSample.right.z * desiredOffset;
 
-    // Scan peak curvature up to 55m ahead for corner entry braking
-    const brakeScanCount = Math.round(clamp(55 / stepLen, 8, 26));
+    // Scan peak curvature up to 68m ahead for corner entry braking into heavy GP hairpins
+    const brakeScanCount = Math.round(clamp(68 / stepLen, 10, 32));
     let maxCurv = 0;
     for (let k = 1; k <= brakeScanCount; k += 1) {
       const c = samples[(this.nearestIndex + k) % n].curvature;

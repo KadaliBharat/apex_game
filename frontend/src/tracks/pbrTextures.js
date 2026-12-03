@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 /**
  * Loads Poly Haven CC0 1K PBR texture sets (asphalt, grass, hillside rock-grass, concrete barrier)
- * plus generates FIA kerbs, braking markers, metal flake clearcoat normal map,
- * foliage cards, and original motorsport sponsor textures.
+ * plus generates weathered FIA kerbs, gravel traps, green tarmac runoff, racing-line rubber wear,
+ * catch fencing, stadium LED displays, foliage cards, and original motorsport signage textures.
  */
 
 function hash2d(ix, iy, seed = 1337) {
@@ -83,16 +83,16 @@ export async function loadCircuitPBRTextures() {
     concreteDiff,
     concreteNorm,
   ] = await Promise.all([
-    safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 2.2, repeatY: 135 }),
-    safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 2.2, repeatY: 135 }),
-    safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 2.2, repeatY: 135 }),
-    safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 48, repeatY: 48 }),
-    safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 48, repeatY: 48 }),
-    safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 48, repeatY: 48 }),
-    safeLoad('./textures/pbr/aerial_grass_rock_diff_1k.jpg', { isColor: true, repeatX: 28, repeatY: 28 }),
-    safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 28, repeatY: 28 }),
-    safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 4, repeatY: 1 }),
-    safeLoad('./textures/pbr/concrete_barrier_nor_gl_1k.jpg', { isColor: false, repeatX: 4, repeatY: 1 }),
+    safeLoad('./textures/pbr/asphalt_track_diff_1k.jpg', { isColor: true, repeatX: 2.6, repeatY: 220 }),
+    safeLoad('./textures/pbr/asphalt_track_nor_gl_1k.jpg', { isColor: false, repeatX: 2.6, repeatY: 220 }),
+    safeLoad('./textures/pbr/asphalt_track_rough_1k.jpg', { isColor: false, repeatX: 2.6, repeatY: 220 }),
+    safeLoad('./textures/pbr/sparse_grass_diff_1k.jpg', { isColor: true, repeatX: 72, repeatY: 72 }),
+    safeLoad('./textures/pbr/sparse_grass_nor_gl_1k.jpg', { isColor: false, repeatX: 72, repeatY: 72 }),
+    safeLoad('./textures/pbr/sparse_grass_rough_1k.jpg', { isColor: false, repeatX: 72, repeatY: 72 }),
+    safeLoad('./textures/pbr/aerial_grass_rock_diff_1k.jpg', { isColor: true, repeatX: 44, repeatY: 44 }),
+    safeLoad('./textures/pbr/aerial_grass_rock_nor_gl_1k.jpg', { isColor: false, repeatX: 44, repeatY: 44 }),
+    safeLoad('./textures/pbr/concrete_barrier_diff_1k.jpg', { isColor: true, repeatX: 6, repeatY: 1 }),
+    safeLoad('./textures/pbr/concrete_barrier_nor_gl_1k.jpg', { isColor: false, repeatX: 6, repeatY: 1 }),
   ]);
 
   return {
@@ -104,37 +104,205 @@ export async function loadCircuitPBRTextures() {
 }
 
 /**
- * Red/white FIA apex kerb texture.
+ * Weathered red & white FIA apex kerb texture with rubber tire scuffs and concrete grain.
  */
 export function createKerbTexture() {
   if (typeof document === 'undefined') return null;
+  const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  ctx.fillStyle = '#c81e1e';
-  ctx.fillRect(0, 0, 128, 64);
-  ctx.fillStyle = '#e5e7eb';
-  ctx.fillRect(0, 64, 128, 64);
+  // Alternating painted red & weathered white blocks
+  ctx.fillStyle = '#c81e22';
+  ctx.fillRect(0, 0, size, size * 0.5);
+  ctx.fillStyle = '#e6e8ec';
+  ctx.fillRect(0, size * 0.5, size, size * 0.5);
 
-  // Subtle tire rubber scuffs across apex kerb
-  ctx.fillStyle = 'rgba(15, 20, 26, 0.24)';
-  ctx.fillRect(46, 0, 22, 128);
+  // Subtle concrete wear, painted chips & bitumen joint lines
+  for (let i = 0; i < 420; i += 1) {
+    const x = hash2d(i, 1, 31) * size;
+    const y = hash2d(i, 2, 31) * size;
+    const r = 1 + hash2d(i, 3, 31) * 4;
+    ctx.fillStyle = hash2d(i, 4, 31) > 0.5 ? 'rgba(20, 22, 26, 0.24)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(x, y, r, r * 0.8);
+  }
+
+  // Diagonal dark tire rubber scuffs across raised kerb crest
+  for (let k = 0; k < 5; k += 1) {
+    ctx.save();
+    ctx.translate(size * (0.28 + k * 0.09), 0);
+    ctx.rotate(0.12);
+    ctx.fillStyle = `rgba(12, 14, 18, ${0.14 + (k % 2) * 0.12})`;
+    ctx.fillRect(0, -10, 12, size + 20);
+    ctx.restore();
+  }
+
+  // Outer bevel shadow seam
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.fillRect(0, 0, size, 4);
+  ctx.fillRect(0, size * 0.5 - 2, size, 4);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
 /**
- * Painted white track boundary lines & braking-zone skidmarks overlay strip.
+ * Painted white track boundary lines, rubbered-in racing groove, braking smudges, and tarmac repair seams.
  */
 export function createRoadMarkingsTexture(size = 512) {
+  if (typeof document === 'undefined') return null;
+  const w = size;
+  const h = size * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Broad darkened rubber racing-line buildup down left/right wheel tracks + gentle weave
+  const gL = ctx.createLinearGradient(w * 0.16, 0, w * 0.44, 0);
+  gL.addColorStop(0, 'rgba(10, 12, 16, 0)');
+  gL.addColorStop(0.5, 'rgba(10, 12, 16, 0.36)');
+  gL.addColorStop(1, 'rgba(10, 12, 16, 0)');
+  ctx.fillStyle = gL;
+  ctx.fillRect(w * 0.16, 0, w * 0.28, h);
+
+  const gR = ctx.createLinearGradient(w * 0.56, 0, w * 0.84, 0);
+  gR.addColorStop(0, 'rgba(10, 12, 16, 0)');
+  gR.addColorStop(0.5, 'rgba(10, 12, 16, 0.36)');
+  gR.addColorStop(1, 'rgba(10, 12, 16, 0)');
+  ctx.fillStyle = gR;
+  ctx.fillRect(w * 0.56, 0, w * 0.28, h);
+
+  // Subtle asphalt variation patches & longitudinal tar seal lines
+  for (let i = 0; i < 42; i += 1) {
+    const px = hash2d(i, 1, 909) * w * 0.72 + w * 0.14;
+    const py = hash2d(i, 2, 909) * h;
+    const pw = 18 + hash2d(i, 3, 909) * 56;
+    const ph = 40 + hash2d(i, 4, 909) * 140;
+    ctx.fillStyle = hash2d(i, 5, 909) > 0.5 ? 'rgba(12, 14, 18, 0.14)' : 'rgba(92, 98, 108, 0.08)';
+    ctx.fillRect(px, py, pw, ph);
+  }
+
+  // Distinct braking lockup twin rubber streaks
+  for (let i = 0; i < 9; i += 1) {
+    const sy = hash2d(i, 7, 404) * h * 0.75;
+    const sx = w * (0.25 + hash2d(i, 8, 404) * 0.45);
+    const len = 48 + hash2d(i, 9, 404) * 90;
+    ctx.fillStyle = 'rgba(8, 10, 14, 0.28)';
+    ctx.fillRect(sx, sy, 4, len);
+    ctx.fillRect(sx + 18, sy + 6, 4, len * 0.9);
+  }
+
+  // Fine aggregate micro-specks
+  for (let i = 0; i < 900; i += 1) {
+    const gx = hash2d(i, 11, 55) * w;
+    const gy = hash2d(i, 12, 55) * h;
+    ctx.fillStyle = hash2d(i, 13, 55) > 0.5 ? 'rgba(200, 206, 214, 0.05)' : 'rgba(0, 0, 0, 0.12)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  // Crisp solid FIA track boundary white lines (left & right edges)
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.92)';
+  ctx.fillRect(10, 0, 14, h);
+  ctx.fillRect(w - 24, 0, 14, h);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 95);
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/**
+ * FIA emerald-green painted outer tarmac runoff texture with diagonal chevron accent bands.
+ */
+export function createGreenRunoffTexture(size = 256) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#0d7c4a';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle asphalt grain under green paint + rubber scuffs
+  for (let i = 0; i < 1100; i += 1) {
+    const x = hash2d(i, 1, 612) * size;
+    const y = hash2d(i, 2, 612) * size;
+    ctx.fillStyle = hash2d(i, 3, 612) > 0.5 ? 'rgba(6, 48, 28, 0.25)' : 'rgba(40, 168, 108, 0.18)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Painted white border line along outer edge of green runoff apron
+  ctx.fillStyle = 'rgba(235, 240, 245, 0.72)';
+  ctx.fillRect(size - 10, 0, 6, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/**
+ * Raked Mediterranean sand & rounded pea-gravel trap texture.
+ */
+export function createGravelTexture(size = 256) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#9c8669';
+  ctx.fillRect(0, 0, size, size);
+
+  // Concentric tractor rake ridges
+  for (let x = 0; x < size; x += 8) {
+    ctx.fillStyle = 'rgba(58, 44, 30, 0.14)';
+    ctx.fillRect(x, 0, 3, size);
+    ctx.fillStyle = 'rgba(220, 200, 175, 0.10)';
+    ctx.fillRect(x + 3, 0, 2, size);
+  }
+
+  // Individual gravel stones
+  for (let i = 0; i < 2400; i += 1) {
+    const gx = hash2d(i, 1, 808) * size;
+    const gy = hash2d(i, 2, 808) * size;
+    const sz = 1.2 + hash2d(i, 3, 808) * 2.2;
+    const v = hash2d(i, 4, 808);
+    ctx.fillStyle = v > 0.65 ? '#baa588' : v > 0.3 ? '#877258' : '#685641';
+    ctx.fillRect(gx, gy, sz, sz);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/**
+ * Alpha-tested galvanized steel spectator catch fence mesh texture.
+ */
+export function createCatchFenceTexture(size = 128) {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -144,32 +312,83 @@ export function createRoadMarkingsTexture(size = 512) {
 
   ctx.clearRect(0, 0, size, size);
 
-  // Dark rubbered-in dual wheel tracks along left/right halves of racing groove
-  const gL = ctx.createLinearGradient(size * 0.22, 0, size * 0.42, 0);
-  gL.addColorStop(0, 'rgba(12, 14, 18, 0)');
-  gL.addColorStop(0.5, 'rgba(10, 12, 16, 0.34)');
-  gL.addColorStop(1, 'rgba(12, 14, 18, 0)');
-  ctx.fillStyle = gL;
-  ctx.fillRect(size * 0.22, 0, size * 0.2, size);
+  // Vertical & diagonal steel wire weave
+  ctx.strokeStyle = 'rgba(195, 208, 224, 0.85)';
+  ctx.lineWidth = 2;
+  const step = 16;
+  for (let x = -size; x < size * 2; x += step) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + size * 0.5, size);
+    ctx.stroke();
 
-  const gR = ctx.createLinearGradient(size * 0.58, 0, size * 0.78, 0);
-  gR.addColorStop(0, 'rgba(12, 14, 18, 0)');
-  gR.addColorStop(0.5, 'rgba(10, 12, 16, 0.34)');
-  gR.addColorStop(1, 'rgba(12, 14, 18, 0)');
-  ctx.fillStyle = gR;
-  ctx.fillRect(size * 0.58, 0, size * 0.2, size);
+    ctx.beginPath();
+    ctx.moveTo(x + size * 0.5, 0);
+    ctx.lineTo(x, size);
+    ctx.stroke();
+  }
 
-  // Crisp FIA track boundary white lines (left & right edges)
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
-  ctx.fillRect(10, 0, 12, size);
-  ctx.fillRect(size - 22, 0, 12, size);
+  // Horizontal tension steel cables
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.92)';
+  ctx.fillRect(0, 4, size, 4);
+  ctx.fillRect(0, size * 0.5 - 2, size, 4);
+  ctx.fillRect(0, size - 6, size, 4);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 70);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Stadium jumbo LED timing & leaderboard screen texture.
+ */
+export function createTimingBoardTexture(width = 512, height = 256) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#070b14';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = '#e11d48';
+  ctx.fillRect(0, 0, width, 42);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 22px Arial Black, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('APEX GRAND PRIX  ·  LIVE TIMING', 18, 21);
+
+  const rows = [
+    ['1', 'GT3  BMW', '1:28.412', '#38bdf8'],
+    ['2', 'SCU  FER', '+0.248', '#ef4444'],
+    ['3', 'SQD  LAM', '+0.615', '#22c55e'],
+    ['4', 'AMG  MER', '+1.102', '#94a3b8'],
+    ['5', 'END  BEN', '+1.840', '#f8fafc'],
+    ['6', 'MUL  FRD', '+2.390', '#3b82f6'],
+  ];
+
+  ctx.font = '700 20px monospace';
+  rows.forEach(([pos, name, gap, col], idx) => {
+    const y = 68 + idx * 30;
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+    ctx.fillRect(14, y - 12, width - 28, 24);
+    ctx.fillStyle = col;
+    ctx.fillRect(14, y - 12, 6, 24);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(`${pos}   ${name}`, 30, y);
+    ctx.fillStyle = idx === 0 ? '#fde047' : '#38bdf8';
+    ctx.fillText(gap, width - 132, y);
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 

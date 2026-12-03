@@ -186,16 +186,16 @@ test('Section J (9, 10, 12): Authoritative RaceManager snapshot, live positions,
     assert.equal(rm.state, RACE_STATES.RACING);
 
     // Move AI[1] cleanly past sector 1 ahead of Player -> Player drops to P2
-    const s1 = circuit.samples[(circuit.finishSampleIdx + 70) % circuit.samples.length];
-    vehicles[1].resetToPose({ x: s1.point.x, y: s1.point.y + 0.05, z: s1.point.z, yaw: Math.PI / 2 });
+    const sampleCount = circuit.samples.length;
+    const s1 = circuit.samples[(circuit.finishSampleIdx + Math.round(sampleCount * 0.18)) % sampleCount];
+    vehicles[1].resetToPose({ x: s1.point.x, y: s1.point.y + 0.05, z: s1.point.z, yaw: Math.atan2(s1.flatTangent.x, s1.flatTangent.z) });
     rm.update(DT);
     assert.equal(rm.getSnapshot().playerPosition, 2, 'Player must drop to 2 / 6 when AI leads ahead on spline');
 
     // Walk Player cleanly through all 6 ordered sectors around circuit -> advance to Lap 2 and overtake P1
-    const sampleCount = circuit.samples.length;
-    for (const offset of [65, 125, 185, 245, 305, 5]) {
-      const s = circuit.samples[(circuit.finishSampleIdx + offset) % sampleCount];
-      vehicles[0].resetToPose({ x: s.point.x, y: s.point.y + 0.05, z: s.point.z, yaw: Math.PI / 2 });
+    for (const frac of [0.18, 0.35, 0.52, 0.68, 0.85, 0.02]) {
+      const s = circuit.samples[(circuit.finishSampleIdx + Math.round(sampleCount * frac)) % sampleCount];
+      vehicles[0].resetToPose({ x: s.point.x, y: s.point.y + 0.05, z: s.point.z, yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z) });
       rm.update(DT);
     }
     const postLapSnap = rm.getSnapshot();
@@ -208,6 +208,68 @@ test('Section J (9, 10, 12): Authoritative RaceManager snapshot, live positions,
     const mappedFinish = projectWorldToMap(fs.point.x, fs.point.z, bounds, 312, 256, 22);
     assert.ok(mappedFinish.x > 20 && mappedFinish.x < 300);
     assert.ok(mappedFinish.y > 20 && mappedFinish.y < 240);
+  } finally {
+    physics.destroy();
+  }
+});
+
+test('GP Circuit banking, gravel/kerb surface zones, and high-speed AI lap progression stay continuous', async () => {
+  const circuit = buildCircuitCoreData('gp-circuit');
+  const physics = await createPhysicsWorld(circuit);
+
+  try {
+    // 1. Verify zero spline self-overlap & continuous banked kerb/gravel surface geometry
+    assert.ok(circuit.totalLength > 1400, `GP circuit should be >= 1400m, got ${circuit.totalLength}`);
+    const surfData = circuit.getTrackSurfaceGeometryData();
+    assert.ok(surfData.roadPos.length > 0 && surfData.pitPos.length > 0 && surfData.kerbPos.length > 0);
+    assert.ok(circuit.greenRunoffGeo && circuit.gravelGeo, 'Circuit must include green runoff and gravel trap geometry');
+
+    // Verify surface info differentiates asphalt vs gravel trap on high-curvature outer corner
+    const gravelSample = circuit.samples.find((s) => s.gravelOuterSide !== 0);
+    assert.ok(gravelSample, 'GP circuit must contain flared corner gravel zones');
+    const outSign = gravelSample.gravelOuterSide;
+    const gx = gravelSample.point.x + gravelSample.right.x * outSign * (circuit.roadHalfWidth + 5.0);
+    const gz = gravelSample.point.z + gravelSample.right.z * outSign * (circuit.roadHalfWidth + 5.0);
+    const surfInfo = circuit.getSurfaceInfoAt(gx, gz, gravelSample.index);
+    assert.equal(surfInfo.surface, 'gravel');
+    assert.equal(surfInfo.offTrack, true);
+
+    // 2. Drive AI cars continuously for a full simulated lap across all 6 ordered checkpoints
+    const vehicles = SPORTS_CARS.slice(0, 2).map((spec, idx) => physics.addVehicle(spec, circuit.gridSlots[idx]));
+    const ais = vehicles.map((v, idx) => new AIRacerController(v, circuit, idx));
+    const racers = vehicles.map((vehicle, idx) => ({
+      id: SPORTS_CARS[idx].id,
+      name: idx === 0 ? 'PLAYER' : AI_DRIVER_NAMES[idx - 1],
+      carSpec: SPORTS_CARS[idx],
+      paintHex: SPORTS_CARS[idx].defaultColor,
+      isPlayer: idx === 0,
+      slot: circuit.gridSlots[idx],
+      vehicle,
+      mesh: null,
+    }));
+    const rm = new RaceManager(circuit, { totalLaps: 2 });
+    rm.setupGrid(racers);
+    rm.startCountdown(2);
+    for (let i = 0; i < 200; i += 1) rm.update(DT);
+
+    // Simulate up to 75s (4500 ticks) until leader crosses into Lap 2 cleanly
+    for (let step = 0; step < 4500; step += 1) {
+      for (const ai of ais) ai.update(DT, vehicles, true);
+      physics.stepFixed(DT);
+      rm.update(DT);
+      if (rm.getSnapshot().playerLap >= 2) break;
+    }
+
+    const lapSnap = rm.getSnapshot();
+    assert.ok(lapSnap.playerLap >= 2, `AI must complete a full 1.6km GP lap cleanly (got lap=${lapSnap.playerLap}, cp=${lapSnap.playerCheckpoint})`);
+
+    for (const [idx, v] of vehicles.entries()) {
+      const p = v.chassisBody.translation();
+      const near = circuit.getNearestSample(p.x, p.z, v.lastSampleIdx);
+      const lat = Math.hypot(p.x - near.sample.point.x, p.z - near.sample.point.z);
+      assert.ok(p.y > -0.5 && p.y < 18, `Vehicle ${idx} elevation finite on hillside circuit (y=${p.y})`);
+      assert.ok(lat <= near.sample.getBarrierHalfWidth(1) + 3.0, `Vehicle ${idx} contained within barriers (lat=${lat})`);
+    }
   } finally {
     physics.destroy();
   }

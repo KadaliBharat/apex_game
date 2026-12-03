@@ -114,6 +114,25 @@ export class CameraRig {
     }
   }
 
+  updateMenuOverhead(time) {
+    // High panoramic aerial orbit showcasing entire Grand Prix circuit & stadium bowls
+    const ang = -0.55 + time * 0.08;
+    const rad = 248;
+    this._desiredPos.set(Math.cos(ang) * rad, 178, -36 + Math.sin(ang) * rad);
+    this._desiredLook.set(0, 4, -40);
+
+    this.currentPos.lerp(this._desiredPos, 0.06);
+    this.currentLook.lerp(this._desiredLook, 0.08);
+    this.camera.position.copy(this.currentPos);
+    this.camera.lookAt(this.currentLook);
+
+    if (Math.abs(this.camera.fov - 54) > 0.05) {
+      this.currentFov = 54;
+      this.camera.fov = 54;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   update(car, dt, { speed = 0, steerAngle = 0, boosting = false, getGroundHeightAt = null } = {}) {
     const targetFov = this._computeTargets(car, speed, steerAngle, boosting, getGroundHeightAt);
 

@@ -22,10 +22,13 @@ async function bootstrap() {
   const uiRoot = document.getElementById('ui-root');
   const webglError = document.getElementById('webgl-error');
 
-  const isShowcase = window.location.search.includes('showcase=1');
+  const params = new URLSearchParams(window.location.search);
+  const camShowcase = params.get('cam') || (params.has('showcase') ? 'grid' : '');
+  const isShowcase = Boolean(camShowcase);
   if (isShowcase && uiRoot) {
     uiRoot.style.display = 'none';
   }
+  const initialLighting = params.get('sunset') === '1' ? 'sunset' : 'daylight';
   const audio = new RaceAudioEngine();
   let engine = null;
   let hud = null;
@@ -54,6 +57,12 @@ async function bootstrap() {
     },
     onQualityChange(q) {
       engine?.setQuality(q);
+      circuit?.setQuality?.(q);
+    },
+    onMenuCamChange() {},
+    onLightingChange(mode) {
+      engine?.setLightingMode?.(mode);
+      circuit?.setWeatherState?.({ lightingMode: mode });
     },
     onTractionToggle() {
       if (!physics) return;
@@ -115,6 +124,11 @@ async function bootstrap() {
   physics = await createPhysicsWorld(circuit);
   hud.setTractionLabel(physics.getTractionControl());
   hud.setTrackName(circuit.preset.name);
+  hud.updateMenuCircuitPreview(circuit);
+  if (initialLighting === 'sunset') {
+    engine.setLightingMode('sunset');
+    circuit.setWeatherState?.({ lightingMode: 'sunset' });
+  }
 
   cameraRig = new CameraRig(engine.camera);
   raceManager = new RaceManager(circuit, { totalLaps: 3 });
@@ -164,7 +178,10 @@ async function bootstrap() {
     raceManager = new RaceManager(circuit, { totalLaps: hud.selectedLaps });
     hud.minimapBounds = null;
     hud.setTrackName(circuit.preset.name);
+    hud.updateMenuCircuitPreview(circuit);
     hud.setTractionLabel(physics.getTractionControl());
+    circuit.setQuality?.(hud.selectedQuality);
+    circuit.setWeatherState?.({ lightingMode: engine.getLightingMode() });
     buildGrid(hud.selectedCarId, hud.selectedColor);
   }
 
@@ -263,6 +280,7 @@ async function bootstrap() {
   function returnToMenu() {
     raceManager.state = RACE_STATES.MENU;
     audio.updateEngine({ active: false });
+    audio.updateCrowdAmbience({ active: false });
     buildGrid(hud.selectedCarId, hud.selectedColor);
     hud.showScreen('menu');
   }
@@ -324,7 +342,11 @@ async function bootstrap() {
 
   hud.setLoadingProgress(1, 'Ready — Engine Running');
   hud.showScreen('menu');
-  hud.hideLoading();
+  if (isShowcase) {
+    document.getElementById('loading-overlay')?.classList.add('hidden');
+  } else {
+    hud.hideLoading();
+  }
 
   // Stream equirectangular HDR sky lighting asynchronously so startup stays fast
   engine.loadEnvironmentHDRI('./environments/qwantani_afternoon_puresky_1k.hdr');
@@ -359,14 +381,30 @@ async function bootstrap() {
 
     if (rState === RACE_STATES.MENU && playerRacer) {
       engine.updateSky(elapsed);
+      circuit.updateEnvironment?.(elapsed, 0.8);
       if (isShowcase) {
         const fz = circuit.finishLine.z;
-        if (engine.camera.fov !== 48) {
-          engine.camera.fov = 48;
+        if (engine.camera.fov !== 50) {
+          engine.camera.fov = 50;
           engine.camera.updateProjectionMatrix();
         }
-        engine.camera.position.set(38.0, 4.0, fz - 7.8);
-        engine.camera.lookAt(17.5, 0.8, fz + 0.4);
+        if (camShowcase === 'overhead') {
+          engine.camera.fov = 58;
+          engine.camera.updateProjectionMatrix();
+          engine.camera.position.set(0, 445, -42);
+          engine.camera.lookAt(-4, 0, -48);
+        } else if (camShowcase === 'stadium') {
+          engine.camera.position.set(-134, 24, 2);
+          engine.camera.lookAt(-186, 2, 46);
+        } else if (camShowcase === 'pit') {
+          engine.camera.position.set(-56, 7.5, 114.5);
+          engine.camera.lookAt(30, 3.2, 134);
+        } else {
+          engine.camera.position.set(38.0, 4.0, fz - 7.8);
+          engine.camera.lookAt(17.5, 0.8, fz + 0.4);
+        }
+      } else if (hud.menuCameraMode === 'overhead') {
+        cameraRig.updateMenuOverhead(elapsed);
       } else {
         cameraRig.updateMenuOrbit(playerRacer.mesh, elapsed);
       }
@@ -482,6 +520,13 @@ async function bootstrap() {
           (Math.abs(playerRacer.vehicle.steerAngle) * Math.abs(playerRacer.vehicle.speedMs)) / 18 +
           (pInput.handbrake && Math.abs(playerRacer.vehicle.speedMs) > 6 ? 0.8 : 0),
       });
+
+      const dBowl = Math.hypot(playerRacer.mesh.position.x + 172, playerRacer.mesh.position.z - 38);
+      const dMain = Math.hypot(playerRacer.mesh.position.x, playerRacer.mesh.position.z - 108);
+      const standProx = Math.max(0, 1 - Math.min(dBowl, dMain) / 110);
+      const crowdExcite = standProx * 0.85 + (hud.toastTimer > 0 ? 0.65 : 0.2);
+      audio.updateCrowdAmbience({ active: isRacing || rState === RACE_STATES.COUNTDOWN, excitement: crowdExcite });
+      circuit.updateEnvironment?.(elapsed, 0.7 + crowdExcite);
     }
 
     hud.updateRaceTelemetry(snapshot, circuit, frameDt, { inTunnel });

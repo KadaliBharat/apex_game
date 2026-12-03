@@ -77,6 +77,24 @@ export class RaceAudioEngine {
       this.tireGain.connect(this.master);
       noise.start();
 
+      // Stadium crowd applause & atmospheric bed filtered from pinked noise buffer
+      const crowdNoise = this.ctx.createBufferSource();
+      crowdNoise.buffer = noiseBuf;
+      crowdNoise.loop = true;
+
+      const crowdFilter = this.ctx.createBiquadFilter();
+      crowdFilter.type = 'bandpass';
+      crowdFilter.frequency.value = 680;
+      crowdFilter.Q.value = 0.85;
+
+      this.crowdGain = this.ctx.createGain();
+      this.crowdGain.gain.value = 0.0;
+
+      crowdNoise.connect(crowdFilter);
+      crowdFilter.connect(this.crowdGain);
+      this.crowdGain.connect(this.master);
+      crowdNoise.start();
+
       this.ready = true;
     } catch {
       this.ready = false;
@@ -181,5 +199,12 @@ export class RaceAudioEngine {
 
     const squeal = Math.min(0.18, Math.max(0, (slipRatio - 0.35) * 0.28));
     this.tireGain.gain.setTargetAtTime(squeal, now, 0.05);
+  }
+
+  updateCrowdAmbience({ active = false, excitement = 0.25 } = {}) {
+    if (!this.ready || !this.crowdGain || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const targetGain = active ? Math.min(0.14, Math.max(0.015, excitement * 0.11)) : 0.0;
+    this.crowdGain.gain.setTargetAtTime(targetGain, now, 0.35);
   }
 }

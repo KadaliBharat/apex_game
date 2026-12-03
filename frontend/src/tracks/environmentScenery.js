@@ -1,0 +1,582 @@
+import * as THREE from 'three';
+import {
+  createCatchFenceTexture,
+  createDistanceBoardTexture,
+  createFoliageTexture,
+} from './pbrTextures.js';
+import { sampleTerrainHillHeight, seededRand } from './circuitData.js';
+
+function isPointClearOfOtherSegments(bx, bz, sampleIdx, samples, minClearDist = 20) {
+  const minD2 = minClearDist * minClearDist;
+  const n = samples.length;
+  for (let k = 0; k < n; k += 2) {
+    const dIdx = Math.abs(k - sampleIdx);
+    if (dIdx < 16 || dIdx > n - 16) continue;
+    const sp = samples[k].point;
+    if ((bx - sp.x) ** 2 + (bz - sp.z) ** 2 < minD2) return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether a point lies inside flat stadium/pit footprintpads so trees/boulders stay outside buildings.
+ */
+function isExcludedFacilityFootprint(x, z, hasStadiumBowl) {
+  // Main pit + garages + grandstand pad around Z = 65..172
+  if (x > -115 && x < 120 && z > 66 && z < 174) return true;
+  // Twin Stadium Bowl footprint
+  if (hasStadiumBowl && x > -255 && x < -84 && z > -24 && z < 98) return true;
+  // Turn 5 Hairpin & Turn 8 Alpine stands
+  if (hasStadiumBowl && x > 112 && x < 212 && z > -254 && z < -202) return true;
+  if (hasStadiumBowl && x > -258 && x < -180 && z > -224 && z < -164) return true;
+  if (hasStadiumBowl && x > 228 && x < 284 && z > -18 && z < 70) return true;
+  return false;
+}
+
+/**
+ * Builds continuous safety infrastructure: variable-offset Armco barriers, concrete starter walls,
+ * multi-row tyre stacks, spectator catch fencing, braking distance boards, marshal posts, TV cameras,
+ * and overhead lighting towers cleanly synchronized with `s.getBarrierHalfWidth(side)`.
+ */
+export function buildSafetyInfrastructure(group, samples, preset, pbr) {
+  const railMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.36,
+    metalness: 0.72,
+  });
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    roughness: 0.56,
+    metalness: 0.5,
+  });
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: pbr?.concrete?.map || null,
+    normalMap: pbr?.concrete?.normalMap || null,
+    color: 0xbfc7d2,
+    roughness: 0.82,
+  });
+
+  const fenceTex = createCatchFenceTexture(128);
+  const fenceMat = new THREE.MeshStandardMaterial({
+    map: fenceTex,
+    alphaTest: 0.35,
+    transparent: false,
+    side: THREE.DoubleSide,
+    roughness: 0.45,
+    metalness: 0.6,
+  });
+
+  const railTransforms = [];
+  const wallTransforms = [];
+  const postTransforms = [];
+  const tyreTransforms = [];
+  const tyreColors = [];
+  const fenceTransforms = [];
+  const fencePostTransforms = [];
+  const marshalPositions = [];
+  const distanceBoards = [];
+
+  const dummy = new THREE.Object3D();
+  const n = samples.length;
+
+  for (let i = 0; i < n; i += 1) {
+    const s = samples[i];
+    const sNext = samples[(i + 1) % n];
+
+    // Check brake zone peaks for 150m / 100m / 50m boards cleanly ahead of hairpins & T1
+    const aheadFar = samples[(i + 18) % n].curvature;
+    const aheadNear = samples[(i + 9) % n].curvature;
+    if (s.curvature < 0.008 && aheadNear < 0.012 && aheadFar > 0.025 && i % 2 === 0) {
+      if (samples[(i + 16) % n].curvature > 0.026 && samples[(i + 15) % n].curvature <= 0.026) {
+        distanceBoards.push({ sample: samples[(i - 2 + n) % n], distText: '150' });
+        distanceBoards.push({ sample: samples[(i + 5) % n], distText: '100' });
+        distanceBoards.push({ sample: samples[(i + 11) % n], distText: '50' });
+      }
+    }
+
+    for (const side of [-1, 1]) {
+      const hw0 = s.getBarrierHalfWidth(side);
+      const hw1 = sNext.getBarrierHalfWidth(side);
+
+      const p0x = s.point.x + s.bankedRight.x * side * hw0;
+      const p0y = s.point.y + s.bankedRight.y * side * hw0;
+      const p0z = s.point.z + s.bankedRight.z * side * hw0;
+
+      const p1x = sNext.point.x + sNext.bankedRight.x * side * hw1;
+      const p1y = sNext.point.y + sNext.bankedRight.y * side * hw1;
+      const p1z = sNext.point.z + sNext.bankedRight.z * side * hw1;
+
+      const midX = (p0x + p1x) * 0.5;
+      const midY = (p0y + p1y) * 0.5;
+      const midZ = (p0z + p1z) * 0.5;
+      const segDx = p1x - p0x;
+      const segDy = p1y - p0y;
+      const segDz = p1z - p0z;
+      const yaw = Math.atan2(segDx, segDz);
+      const segLen = Math.hypot(segDx, segDy, segDz) + 0.16;
+
+      // Pit straight & Stadium Bowl get concrete FIA barrier bases; corners/straights get double Armco rails
+      const nearConcreteZone =
+        (s.point.z > 96 && s.point.x > -104 && s.point.x < 108) ||
+        (preset.hasStadiumBowl && s.point.x < -140 && s.point.z > -4 && s.point.z < 90);
+
+      if (nearConcreteZone) {
+        dummy.position.set(midX, midY + 0.54, midZ);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(0.46, 1.12, segLen);
+        dummy.updateMatrix();
+        wallTransforms.push(dummy.matrix.clone());
+
+        // Tall Catch Fencing above concrete barrier in high-crowd straight & Stadium Bowl
+        const fenceLen = Math.hypot(segDx, segDy, segDz);
+        dummy.position.set(midX, midY + 2.3, midZ);
+        dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
+        dummy.scale.set(fenceLen, 2.5, 1);
+        dummy.updateMatrix();
+        fenceTransforms.push(dummy.matrix.clone());
+
+        if (i % 3 === 0) {
+          dummy.position.set(p0x, p0y + 1.85, p0z);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(0.14, 3.6, 0.14);
+          dummy.updateMatrix();
+          fencePostTransforms.push(dummy.matrix.clone());
+        }
+      } else {
+        for (const railY of [0.36, 0.72]) {
+          dummy.position.set(midX, midY + railY, midZ);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(0.18, 0.24, segLen);
+          dummy.updateMatrix();
+          railTransforms.push(dummy.matrix.clone());
+        }
+        if (i % 3 === 0) {
+          dummy.position.set(p0x + s.right.x * side * 0.18, p0y + 0.48, p0z + s.right.z * side * 0.18);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(0.16, 0.96, 0.16);
+          dummy.updateMatrix();
+          postTransforms.push(dummy.matrix.clone());
+        }
+      }
+
+      // Multi-row impact-absorbing Tyre Stacks outside flared braking/sweeper corners
+      if (s.isGravelSide(side) && i % 2 === 0) {
+        const inward = -side;
+        const tx = midX + s.right.x * inward * 0.85;
+        const tz = midZ + s.right.z * inward * 0.85;
+        for (let tier = 0; tier < 3; tier += 1) {
+          dummy.position.set(tx, midY + 0.34 + tier * 0.5, tz);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.setScalar(1.0);
+          dummy.updateMatrix();
+          tyreTransforms.push(dummy.matrix.clone());
+          const band = Math.floor(i / 4) % 3;
+          tyreColors.push(
+            new THREE.Color(band === 0 ? 0xc81e1e : band === 1 ? 0xe5e7eb : 0x1e222a)
+          );
+        }
+      }
+    }
+
+    // Trackside Marshal Observation Posts every ~48 samples on a clear outer perimeter
+    if (i % 48 === 20) {
+      const side = s.signedCurvature <= 0 ? -1 : 1;
+      const hw = s.getBarrierHalfWidth(side);
+      const mx = s.point.x + s.right.x * side * (hw + 2.4);
+      const mz = s.point.z + s.right.z * side * (hw + 2.4);
+      if (isPointClearOfOtherSegments(mx, mz, i, samples, 22)) {
+        marshalPositions.push({
+          x: mx,
+          y: s.point.y,
+          z: mz,
+          yaw: Math.atan2(s.flatTangent.x, s.flatTangent.z),
+          side,
+        });
+      }
+    }
+  }
+
+  function addInstanced(geo, mat, mats, cast = true) {
+    if (!mats.length) return null;
+    const inst = new THREE.InstancedMesh(geo, mat, mats.length);
+    mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
+    inst.instanceMatrix.needsUpdate = true;
+    inst.castShadow = cast;
+    inst.receiveShadow = true;
+    inst.frustumCulled = false;
+    group.add(inst);
+    return inst;
+  }
+
+  addInstanced(new THREE.BoxGeometry(1, 1, 1), railMat, railTransforms, false);
+  addInstanced(new THREE.BoxGeometry(1, 1, 1), wallMat, wallTransforms, false);
+  addInstanced(new THREE.BoxGeometry(1, 1, 1), postMat, postTransforms, false);
+  addInstanced(new THREE.PlaneGeometry(1, 1), fenceMat, fenceTransforms, false);
+  addInstanced(new THREE.BoxGeometry(1, 1, 1), postMat, fencePostTransforms, false);
+
+  if (tyreTransforms.length > 0) {
+    const tyreInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 0.5, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 }),
+      tyreTransforms.length
+    );
+    tyreTransforms.forEach((m, idx) => {
+      tyreInst.setMatrixAt(idx, m);
+      tyreInst.setColorAt(idx, tyreColors[idx]);
+    });
+    tyreInst.instanceMatrix.needsUpdate = true;
+    if (tyreInst.instanceColor) tyreInst.instanceColor.needsUpdate = true;
+    tyreInst.castShadow = true;
+    tyreInst.frustumCulled = false;
+    group.add(tyreInst);
+  }
+
+  // Trackside Marshal Flag Posts + Broadcast Camera Cranes
+  if (marshalPositions.length > 0) {
+    const hutGeo = new THREE.BoxGeometry(2.1, 2.3, 2.1);
+    const hutMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+    const hutRoofMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5 });
+    const huts = new THREE.InstancedMesh(hutGeo, hutMat, marshalPositions.length);
+    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(2.5, 0.25, 2.5), hutRoofMat, marshalPositions.length);
+    marshalPositions.forEach((mp, idx) => {
+      dummy.position.set(mp.x, mp.y + 1.15, mp.z);
+      dummy.rotation.set(0, mp.yaw, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      huts.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(mp.x, mp.y + 2.4, mp.z);
+      dummy.updateMatrix();
+      roofs.setMatrixAt(idx, dummy.matrix);
+    });
+    huts.instanceMatrix.needsUpdate = true;
+    roofs.instanceMatrix.needsUpdate = true;
+    huts.castShadow = true;
+    group.add(huts, roofs);
+  }
+
+  // Braking Distance Boards (deduplicated near key turns)
+  const seenBoardSlots = new Set();
+  distanceBoards.forEach(({ sample, distText }) => {
+    const key = `${Math.round(sample.index / 3)}_${distText}`;
+    if (seenBoardSlots.has(key)) return;
+    seenBoardSlots.add(key);
+
+    const bTex = createDistanceBoardTexture(distText);
+    const yaw = Math.atan2(sample.flatTangent.x, sample.flatTangent.z);
+    const outerSide = sample.signedCurvature <= 0 ? -1 : 1;
+    const hw = sample.getBarrierHalfWidth(outerSide);
+    const bx = sample.point.x + sample.right.x * outerSide * (hw + 1.1);
+    const bz = sample.point.z + sample.right.z * outerSide * (hw + 1.1);
+    // Skip if position overlaps an adjacent loop arm on tight chicanes
+    const tooClose = samples.some((other) => {
+      const dIdx = Math.abs(other.index - sample.index);
+      if (dIdx < 16 || dIdx > samples.length - 16) return false;
+      return (bx - other.point.x) ** 2 + (bz - other.point.z) ** 2 < 22 * 22;
+    });
+    if (tooClose) return;
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 1.15, 0.08),
+      new THREE.MeshStandardMaterial({ map: bTex, roughness: 0.45 })
+    );
+    board.position.set(bx, sample.point.y + 1.45, bz);
+    board.rotation.y = yaw;
+    group.add(board);
+  });
+
+  // Track Lighting Towers & Stadium Masts (strictly outside clear outer edge)
+  const poleSpots = [];
+  for (let i = 0; i < n; i += 28) {
+    const s = samples[i];
+    const side = s.signedCurvature <= 0 ? -1 : 1;
+    const hw = s.getBarrierHalfWidth(side);
+    const px = s.point.x + s.right.x * side * (hw + 1.8);
+    const pz = s.point.z + s.right.z * side * (hw + 1.8);
+    if (isPointClearOfOtherSegments(px, pz, i, samples, 21)) {
+      poleSpots.push({ s, side, hw, px, pz });
+    }
+  }
+  const poleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.26, 12.2, 8), postMat, poleSpots.length);
+  const lampHeadMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xfff3d1,
+    emissiveIntensity: 0.95,
+  });
+  const headInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.9, 0.36, 0.6), lampHeadMat, poleSpots.length);
+  poleSpots.forEach(({ s, side, hw, px, pz }, idx) => {
+    const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    dummy.position.set(px, s.point.y + 6.1, pz);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    poleInst.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(s.point.x + s.right.x * side * (hw + 0.85), s.point.y + 12.1, s.point.z + s.right.z * side * (hw + 0.85));
+    dummy.rotation.set(0, yaw + Math.PI * 0.5, 0);
+    dummy.updateMatrix();
+    headInst.setMatrixAt(idx, dummy.matrix);
+  });
+  poleInst.instanceMatrix.needsUpdate = true;
+  headInst.instanceMatrix.needsUpdate = true;
+  poleInst.frustumCulled = false;
+  headInst.frustumCulled = false;
+  group.add(poleInst, headInst);
+
+  return { lampHeadMat };
+}
+
+/**
+ * Builds undulating natural landscape props: multi-species Pine & Broadleaf Oak woodlands,
+ * low scrub bushes, roadside rock outcrops, perimeter service access roads, and distant mountains.
+ */
+export function buildLandscapeScenery(group, samples, preset) {
+  const validTrees = [];
+  const validRocks = [];
+  const totalNeeded = preset?.treeCount ?? 420;
+  const hillAmp = preset?.hillAmplitude ?? 1.05;
+
+  for (let i = 0; i < totalNeeded * 6 && validTrees.length < totalNeeded; i += 1) {
+    const ang = seededRand(i, 11) * Math.PI * 2;
+    const rad = 52 + seededRand(i, 23) * 440;
+    const tx = Math.cos(ang) * rad;
+    const tz = Math.sin(ang) * rad;
+
+    if (isExcludedFacilityFootprint(tx, tz, preset.hasStadiumBowl)) continue;
+
+    let minDistSq = Infinity;
+    let nearestY = 0;
+    for (let k = 0; k < samples.length; k += 4) {
+      const sp = samples[k].point;
+      const dx = tx - sp.x;
+      const dz = tz - sp.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minDistSq) {
+        minDistSq = d2;
+        nearestY = sp.y;
+      }
+    }
+    const minDist = Math.sqrt(minDistSq);
+    if (minDist < 26.0) continue;
+
+    const ty = sampleTerrainHillHeight(tx, tz, minDist, nearestY, hillAmp);
+    const scale = 0.78 + seededRand(i, 41) * 0.88;
+    const kind = seededRand(i, 53);
+    validTrees.push({
+      x: tx,
+      y: ty,
+      z: tz,
+      scale,
+      type: kind > 0.58 ? 'pine' : kind > 0.22 ? 'oak' : 'bush',
+      rot: seededRand(i, 67) * Math.PI * 2,
+    });
+
+    // Scatter natural hillside rock outcrops along higher terrain slopes
+    if (validRocks.length < 140 && ty > 5.0 && seededRand(i, 79) > 0.72) {
+      validRocks.push({
+        x: tx + (seededRand(i, 83) - 0.5) * 6,
+        y: ty - 0.25,
+        z: tz + (seededRand(i, 89) - 0.5) * 6,
+        sx: 1.2 + seededRand(i, 91) * 2.4,
+        sy: 0.8 + seededRand(i, 93) * 1.5,
+        sz: 1.1 + seededRand(i, 95) * 2.1,
+        rot: seededRand(i, 97) * Math.PI * 2,
+      });
+    }
+  }
+
+  const barkMat = new THREE.MeshStandardMaterial({ color: 0x423022, roughness: 0.94 });
+  const pineTex = createFoliageTexture(256, '#234a22');
+  const oakTex = createFoliageTexture(256, '#396228');
+  const bushTex = createFoliageTexture(256, '#4f6d2f');
+
+  const pineMat = new THREE.MeshStandardMaterial({ map: pineTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.88 });
+  const oakMat = new THREE.MeshStandardMaterial({ map: oakTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.84 });
+  const bushMat = new THREE.MeshStandardMaterial({ map: bushTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
+
+  const pines = validTrees.filter((t) => t.type === 'pine');
+  const oaks = validTrees.filter((t) => t.type === 'oak');
+  const bushes = validTrees.filter((t) => t.type === 'bush');
+  const dummy = new THREE.Object3D();
+
+  if (pines.length > 0) {
+    const instGeo = new THREE.PlaneGeometry(5.6, 4.2);
+    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.42, 6.4, 7), barkMat, pines.length);
+    const boughsPerTree = 6;
+    const boughInst = new THREE.InstancedMesh(instGeo, pineMat, pines.length * boughsPerTree);
+
+    pines.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y + 3.2 * p.scale, p.z);
+      dummy.rotation.set(0, p.rot, 0);
+      dummy.scale.setScalar(p.scale);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(idx, dummy.matrix);
+
+      for (let b = 0; b < boughsPerTree; b += 1) {
+        const tier = Math.floor(b / 2);
+        const yOff = (3.4 + tier * 2.2) * p.scale;
+        const wScale = (1.15 - tier * 0.28) * p.scale;
+        dummy.position.set(p.x, p.y + yOff, p.z);
+        dummy.rotation.set(0.18, p.rot + (b % 2) * (Math.PI * 0.5) + tier * 0.5, 0);
+        dummy.scale.set(wScale, wScale, wScale);
+        dummy.updateMatrix();
+        boughInst.setMatrixAt(idx * boughsPerTree + b, dummy.matrix);
+      }
+    });
+    trunkInst.frustumCulled = false;
+    boughInst.frustumCulled = false;
+    group.add(trunkInst, boughInst);
+  }
+
+  if (oaks.length > 0) {
+    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.24, 0.52, 4.4, 7), barkMat, oaks.length);
+    const cardsPerOak = 6;
+    const crownInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.4, 4.5), oakMat, oaks.length * cardsPerOak);
+    const offsets = [[0, 5.4, 0], [1.1, 4.7, 0.7], [-1.0, 4.8, -0.8], [0.6, 5.8, -0.9], [-0.7, 5.2, 1.0], [0, 6.2, 0.1]];
+
+    oaks.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y + 2.2 * p.scale, p.z);
+      dummy.rotation.set(0, p.rot, 0);
+      dummy.scale.setScalar(p.scale);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(idx, dummy.matrix);
+
+      for (let c = 0; c < cardsPerOak; c += 1) {
+        const [ox, oy, oz] = offsets[c];
+        dummy.position.set(p.x + ox * p.scale, p.y + oy * p.scale, p.z + oz * p.scale);
+        dummy.rotation.set((c % 3 - 1) * 0.35, p.rot + c * 1.04, (c % 2) * 0.28);
+        dummy.scale.setScalar(p.scale * (0.85 + (c % 3) * 0.12));
+        dummy.updateMatrix();
+        crownInst.setMatrixAt(idx * cardsPerOak + c, dummy.matrix);
+      }
+    });
+    trunkInst.frustumCulled = false;
+    crownInst.frustumCulled = false;
+    group.add(trunkInst, crownInst);
+  }
+
+  if (bushes.length > 0) {
+    const cardsPerBush = 3;
+    const bushInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.8, 2.0), bushMat, bushes.length * cardsPerBush);
+    bushes.forEach((b, idx) => {
+      for (let c = 0; c < cardsPerBush; c += 1) {
+        dummy.position.set(b.x, b.y + 0.85 * b.scale, b.z);
+        dummy.rotation.set(0.15, b.rot + c * (Math.PI / 3), 0);
+        dummy.scale.setScalar(b.scale * 0.85);
+        dummy.updateMatrix();
+        bushInst.setMatrixAt(idx * cardsPerBush + c, dummy.matrix);
+      }
+    });
+    bushInst.frustumCulled = false;
+    group.add(bushInst);
+  }
+
+  // Granite / Limestone Hillside Boulder Outcrops
+  if (validRocks.length > 0) {
+    const rockInst = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(1.0, 0),
+      new THREE.MeshStandardMaterial({ color: 0x6f685f, roughness: 0.92 }),
+      validRocks.length
+    );
+    validRocks.forEach((r, idx) => {
+      dummy.position.set(r.x, r.y, r.z);
+      dummy.rotation.set(r.rot * 0.3, r.rot, r.rot * 0.2);
+      dummy.scale.set(r.sx, r.sy, r.sz);
+      dummy.updateMatrix();
+      rockInst.setMatrixAt(idx, dummy.matrix);
+    });
+    rockInst.receiveShadow = true;
+    rockInst.frustumCulled = false;
+    group.add(rockInst);
+  }
+
+  // Outer Perimeter Service Road ring outside circuit (matching Reference 1 perimeter service lane)
+  const svcPos = [];
+  const svcIdx = [];
+  const n = samples.length;
+  for (let i = 0; i <= n; i += 4) {
+    const s = samples[i % n];
+    const lat = s.getBarrierHalfWidth(-1) + 4.8;
+    const rx = s.point.x - s.right.x * lat;
+    const rz = s.point.z - s.right.z * lat;
+    const minDist = lat;
+    const ry = sampleTerrainHillHeight(rx, rz, minDist, s.point.y, hillAmp) + 0.08;
+    svcPos.push(
+      rx - s.right.x * 1.9, ry, rz - s.right.z * 1.9,
+      rx + s.right.x * 1.9, ry, rz + s.right.z * 1.9
+    );
+  }
+  const ringPts = svcPos.length / 6;
+  for (let i = 0; i < ringPts - 1; i += 1) {
+    const a = i * 2;
+    svcIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const svcGeo = new THREE.BufferGeometry();
+  svcGeo.setAttribute('position', new THREE.Float32BufferAttribute(svcPos, 3));
+  svcGeo.setIndex(svcIdx);
+  svcGeo.computeVertexNormals();
+  const svcMesh = new THREE.Mesh(
+    svcGeo,
+    new THREE.MeshStandardMaterial({ color: 0x454950, roughness: 0.88 })
+  );
+  svcMesh.receiveShadow = true;
+  group.add(svcMesh);
+
+  // Continuous sculpted distant atmospheric mountain range horizon (zero repeated primitive cones)
+  const mtnAngSegs = 128;
+  const mtnRadSegs = 4;
+  const mtnRadii = [500, 610, 740, 890];
+  const mtnPos = [];
+  const mtnColors = [];
+  const mtnIdx = [];
+  const mBaseCol = new THREE.Color(0x4b5c6e);
+  const mPeakCol = new THREE.Color(0x6d7d8e);
+  const mTmpCol = new THREE.Color();
+
+  for (let r = 0; r < mtnRadSegs; r += 1) {
+    const rad = mtnRadii[r];
+    for (let a = 0; a <= mtnAngSegs; a += 1) {
+      const ang = (a / mtnAngSegs) * Math.PI * 2;
+      const mx = Math.cos(ang) * rad;
+      const mz = Math.sin(ang) * rad;
+      const ridgeProfile =
+        r === 0
+          ? 2.0
+          : (Math.sin(ang * 5 + 0.4) * 26 +
+              Math.cos(ang * 11 - 0.8) * 16 +
+              Math.sin(ang * 23 + r * 1.7) * 9 +
+              42) *
+            (r === 1 ? 0.52 : r === 2 ? 1.0 : 0.78);
+      const my = Math.max(-4, ridgeProfile * (preset.hillAmplitude || 1.0));
+      mtnPos.push(mx, my, mz);
+      const frac = Math.min(1, Math.max(0, (my - 10) / 80));
+      mTmpCol.copy(mBaseCol).lerp(mPeakCol, frac);
+      mtnColors.push(mTmpCol.r, mTmpCol.g, mTmpCol.b);
+    }
+  }
+  const colsPerRing = mtnAngSegs + 1;
+  for (let r = 0; r < mtnRadSegs - 1; r += 1) {
+    for (let a = 0; a < mtnAngSegs; a += 1) {
+      const i0 = r * colsPerRing + a;
+      const i1 = i0 + 1;
+      const i2 = i0 + colsPerRing;
+      const i3 = i2 + 1;
+      mtnIdx.push(i0, i1, i2, i1, i3, i2);
+    }
+  }
+  const mtnGeo = new THREE.BufferGeometry();
+  mtnGeo.setAttribute('position', new THREE.Float32BufferAttribute(mtnPos, 3));
+  mtnGeo.setAttribute('color', new THREE.Float32BufferAttribute(mtnColors, 3));
+  mtnGeo.setIndex(mtnIdx);
+  mtnGeo.computeVertexNormals();
+  group.add(
+    new THREE.Mesh(
+      mtnGeo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.96,
+        metalness: 0.0,
+        flatShading: true,
+      })
+    )
+  );
+}

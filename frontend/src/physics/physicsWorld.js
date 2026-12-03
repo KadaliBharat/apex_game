@@ -18,17 +18,18 @@ function yawToQuat(yaw) {
   return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
 }
 
-function buildBarrierWallTrimesh(samples, halfWidth, sideSign) {
+function buildBarrierWallTrimesh(samples, defaultHalfWidth, sideSign) {
   const verts = [];
   const indices = [];
   const n = samples.length;
 
   for (let i = 0; i <= n; i += 1) {
     const s = samples[i % n];
-    const x = s.point.x + s.right.x * sideSign * halfWidth;
-    const z = s.point.z + s.right.z * sideSign * halfWidth;
-    const y0 = s.point.y - 0.8;
-    const y1 = s.point.y + 3.0;
+    const hw = (s.getBarrierHalfWidth ? s.getBarrierHalfWidth(sideSign) : defaultHalfWidth) - 0.15;
+    const x = s.point.x + s.right.x * sideSign * hw;
+    const z = s.point.z + s.right.z * sideSign * hw;
+    const y0 = s.point.y - 1.0;
+    const y1 = s.point.y + 3.2;
     verts.push(x, y0, z, x, y1, z);
   }
 
@@ -62,23 +63,23 @@ export async function createPhysicsWorld(circuit) {
   const vehicles = [];
   let tractionControl = true;
 
-  // Fallback deep safety ground plane
-  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1.25, 0));
+  // Fallback deep safety ground plane covering full circuit terrain basin
+  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1.5, 0));
   world.createCollider(
-    RAPIER.ColliderDesc.cuboid(480, 1.0, 480)
+    RAPIER.ColliderDesc.cuboid(700, 1.0, 700)
       .setFriction(0.85)
       .setCollisionGroups(GROUP_GROUND),
     groundBody
   );
 
-  // Track tarmac, shoulder verge & surrounding terrain trimeshes
+  // Track tarmac, shoulder verge, beveled kerbs, pit lane & surrounding terrain trimeshes
   const trackBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   const surf = circuit.getTrackSurfaceGeometryData();
   if (surf?.terrainPos && surf?.terrainIdx) {
     world.createCollider(
       RAPIER.ColliderDesc.trimesh(new Float32Array(surf.terrainPos), new Uint32Array(surf.terrainIdx))
         .setFriction(0.75)
-        .setRestitution(0.02)
+        .setRestitution(0.01)
         .setCollisionGroups(GROUP_GROUND),
       trackBody
     );
@@ -87,7 +88,7 @@ export async function createPhysicsWorld(circuit) {
     world.createCollider(
       RAPIER.ColliderDesc.trimesh(new Float32Array(surf.vergePos), new Uint32Array(surf.vergeIdx))
         .setFriction(0.88)
-        .setRestitution(0.02)
+        .setRestitution(0.01)
         .setCollisionGroups(GROUP_GROUND),
       trackBody
     );
@@ -95,32 +96,64 @@ export async function createPhysicsWorld(circuit) {
   if (surf?.roadPos && surf?.roadIdx) {
     world.createCollider(
       RAPIER.ColliderDesc.trimesh(new Float32Array(surf.roadPos), new Uint32Array(surf.roadIdx))
-        .setFriction(1.4)
-        .setRestitution(0.02)
+        .setFriction(1.45)
+        .setRestitution(0.01)
+        .setCollisionGroups(GROUP_GROUND),
+      trackBody
+    );
+  }
+  if (surf?.pitPos && surf?.pitIdx) {
+    world.createCollider(
+      RAPIER.ColliderDesc.trimesh(new Float32Array(surf.pitPos), new Uint32Array(surf.pitIdx))
+        .setFriction(1.35)
+        .setRestitution(0.01)
+        .setCollisionGroups(GROUP_GROUND),
+      trackBody
+    );
+  }
+  if (surf?.kerbPos && surf?.kerbIdx) {
+    world.createCollider(
+      RAPIER.ColliderDesc.trimesh(new Float32Array(surf.kerbPos), new Uint32Array(surf.kerbIdx))
+        .setFriction(1.22)
+        .setRestitution(0.01)
         .setCollisionGroups(GROUP_GROUND),
       trackBody
     );
   }
 
-  // Inner & outer Armco barrier collision walls (low friction & low restitution prevent climbing or bounces)
+  // Inner & outer variable safety barrier collision walls (low friction & low restitution prevent climbing)
   const wallBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
   for (const side of [-1, 1]) {
-    const wallMesh = buildBarrierWallTrimesh(circuit.samples, circuit.barrierHalfWidth - 0.15, side);
+    const wallMesh = buildBarrierWallTrimesh(circuit.samples, circuit.barrierHalfWidth, side);
     world.createCollider(
       RAPIER.ColliderDesc.trimesh(wallMesh.vertices, wallMesh.indices)
         .setFriction(0.08)
-        .setRestitution(0.06)
+        .setRestitution(0.05)
         .setCollisionGroups(GROUP_WALLS),
       wallBody
     );
   }
 
-  // Pit wall rigid barrier box
-  const pitWallBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(6, 1.4, 118.4));
-  world.createCollider(
-    RAPIER.ColliderDesc.cuboid(54, 1.6, 0.5).setFriction(0.08).setRestitution(0.06).setCollisionGroups(GROUP_WALLS),
-    pitWallBody
-  );
+  // Pit dividing concrete wall + pit building + grandstand structural safety colliders
+  const staticStructures = [
+    [4, 1.4, 119.2, 81, 1.6, 0.45],     // Pit wall
+    [4, 3.0, 144.0, 74, 3.0, 8.0],      // Pit garage complex
+    [-84, 8.0, 146.0, 7, 8.0, 5.5],     // Race Control tower
+  ];
+  if (circuit.preset?.hasStadiumBowl) {
+    staticStructures.push(
+      [-6, 4.0, 68.0, 61, 4.0, 11.0],   // Main straight grandstand base
+      [-100, 4.0, 36.0, 11, 4.0, 39.0], // East Foro Sol wing
+      [-236, 4.0, 42.0, 11, 4.0, 41.0]  // West Foro Sol wing
+    );
+  }
+  for (const [sx, sy, sz, hx, hy, hz] of staticStructures) {
+    const sb = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(sx, sy, sz));
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.08).setRestitution(0.05).setCollisionGroups(GROUP_WALLS),
+      sb
+    );
+  }
 
   function addVehicle(carSpec, spawnSlot) {
     const startY = (spawnSlot.y ?? 0) + 0.06;
@@ -292,10 +325,24 @@ export async function createPhysicsWorld(circuit) {
     entry.actualSpeedMs = _tmpVec.length();
     entry.speedMs = forwardSpeed;
 
-    const nearest = circuit.getNearestSample(t.x, t.z, entry.lastSampleIdx);
-    entry.lastSampleIdx = nearest.index;
-    const latOffset = Math.hypot(t.x - nearest.sample.point.x, t.z - nearest.sample.point.z);
-    const isOffTrack = latOffset > circuit.roadHalfWidth + 0.45;
+    const surfInfo = circuit.getSurfaceInfoAt
+      ? circuit.getSurfaceInfoAt(t.x, t.z, entry.lastSampleIdx)
+      : (() => {
+          const nst = circuit.getNearestSample(t.x, t.z, entry.lastSampleIdx);
+          const lat = Math.hypot(t.x - nst.sample.point.x, t.z - nst.sample.point.z);
+          return {
+            surface: lat > circuit.roadHalfWidth + 0.45 ? 'grass' : 'asphalt',
+            offTrack: lat > circuit.roadHalfWidth + 0.45,
+            nearest: nst,
+            barrierHW: circuit.barrierHalfWidth,
+          };
+        })();
+    entry.lastSampleIdx = surfInfo.nearest.index;
+    entry.surfaceType = surfInfo.surface;
+    const isOffTrack = surfInfo.offTrack;
+    const isGravel = surfInfo.surface === 'gravel';
+    const isRunoff = surfInfo.surface === 'runoff_green';
+    const isKerb = surfInfo.surface === 'kerb';
     entry.offTrack = isOffTrack;
 
     // Speed-sensitive steering limit
@@ -324,7 +371,8 @@ export async function createPhysicsWorld(circuit) {
     const ratioBoost = 0.72 + Math.min(0.42, gearRatio * 0.14);
 
     const boostMult = canBoost ? 1.24 : 1.0;
-    const maxSpd = spec.maxSpeedMs * (isOffTrack ? 0.68 : 1.0) * (canBoost ? 1.08 : 1.0);
+    const surfaceSpeedCap = isGravel ? 0.48 : isRunoff ? 0.88 : isOffTrack ? 0.68 : isKerb ? 0.98 : 1.0;
+    const maxSpd = spec.maxSpeedMs * surfaceSpeedCap * (canBoost ? 1.08 : 1.0);
     const speedCapFactor = Math.max(0, 1 - Math.max(0, forwardSpeed - maxSpd * 0.74) / (maxSpd * 0.3));
 
     // Traction Control reduces wheelspin torque when steering sharply at power
@@ -361,7 +409,8 @@ export async function createPhysicsWorld(circuit) {
     vc.setWheelBrake(2, rearBrake);
     vc.setWheelBrake(3, rearBrake);
 
-    const baseSide = (spec.sideGrip || 3.1) * 0.44 * (isOffTrack ? 0.66 : 1.0);
+    const gripSurface = isGravel ? 0.54 : isRunoff ? 0.86 : isOffTrack ? 0.66 : isKerb ? 0.94 : 1.0;
+    const baseSide = (spec.sideGrip || 3.1) * 0.44 * gripSurface;
     const rearGripScale = tractionControl ? 1.06 : 0.86;
     vc.setWheelSideFrictionStiffness(0, baseSide * 1.05);
     vc.setWheelSideFrictionStiffness(1, baseSide * 1.05);
@@ -370,20 +419,26 @@ export async function createPhysicsWorld(circuit) {
 
     // Weight transfer approximation shifts grip forward during braking & rear during acceleration
     const weightTransfer = Math.max(-0.28, Math.min(0.28, longAccel * 0.018));
-    const slipFront = Math.max(1.2, (isOffTrack ? 1.55 : 2.2) - weightTransfer);
-    const slipRear = controls.handbrake
-      ? 0.72
-      : isOffTrack
-        ? 1.55
-        : (tractionControl ? 2.3 : 1.9) + weightTransfer;
+    const slipBaseFront = isGravel ? 1.35 : isRunoff ? 1.95 : isOffTrack ? 1.55 : isKerb ? 2.08 : 2.2;
+    const slipBaseRear = isGravel
+      ? 1.32
+      : isRunoff
+        ? 1.92
+        : isOffTrack
+          ? 1.55
+          : tractionControl
+            ? 2.3
+            : 1.9;
+    const slipFront = Math.max(1.15, slipBaseFront - weightTransfer);
+    const slipRear = controls.handbrake ? 0.72 : slipBaseRear + weightTransfer;
     vc.setWheelFrictionSlip(0, slipFront);
     vc.setWheelFrictionSlip(1, slipFront);
     vc.setWheelFrictionSlip(2, slipRear);
     vc.setWheelFrictionSlip(3, slipRear);
 
-    // Aerodynamic downforce + drag + rolling resistance
+    // Aerodynamic downforce + surface rolling drag (gravel sink resistance slows wide cars safely)
     const speedSq = lv.x * lv.x + lv.z * lv.z;
-    const dragK = isOffTrack ? 1.5 : 0.36;
+    const dragK = isGravel ? 3.5 : isRunoff ? 0.65 : isOffTrack ? 1.6 : 0.36;
     const downforce = -(spec.downforceCoeff || 2.3) * speedSq;
     chassisBody.applyImpulse(
       {
@@ -429,10 +484,16 @@ export async function createPhysicsWorld(circuit) {
         v.chassisBody.setAngvel({ x: av.x * 0.45, y: av.y, z: av.z * 0.45 }, true);
       }
 
-      // Auto-recover if car inverted or vaulted past barrier boundary
+      // Auto-recover if car inverted or vaulted past variable barrier boundary
       const qTilt = q.x * q.x + q.z * q.z;
-      const latDist = Math.hypot(p.x - nearest.sample.point.x, p.z - nearest.sample.point.z);
-      if (qTilt > 0.24 || p.y < trackY - 2.0 || latDist > circuit.barrierHalfWidth + 4.0) {
+      const dxLat = p.x - nearest.sample.point.x;
+      const dzLat = p.z - nearest.sample.point.z;
+      const sideSign = dxLat * nearest.sample.right.x + dzLat * nearest.sample.right.z >= 0 ? 1 : -1;
+      const wallLim = nearest.sample.getBarrierHalfWidth
+        ? nearest.sample.getBarrierHalfWidth(sideSign)
+        : circuit.barrierHalfWidth;
+      const latDist = Math.hypot(dxLat, dzLat);
+      if (qTilt > 0.24 || p.y < trackY - 2.0 || latDist > wallLim + 4.5) {
         const s = nearest.sample;
         v.resetToPose({
           x: s.point.x,

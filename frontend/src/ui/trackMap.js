@@ -1,6 +1,6 @@
 /**
- * Accurate spline-derived 2D track navigation renderer shared by the HUD Minimap
- * and the expandable Full Track Map overlay.
+ * Accurate spline-derived 2D track navigation renderer shared by the HUD Minimap,
+ * Expandable Full Track Map overlay, and Main Menu Overhead Circuit Preview.
  */
 
 export function computeTrackMapBounds(samples) {
@@ -35,19 +35,23 @@ function hexNumToCss(hex) {
   return `#${n.toString(16).padStart(6, '0')}`;
 }
 
-export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = false } = {}) {
-  if (!canvas || !circuit || !snapshot) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
+function drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded = false, preview = false } = {}) {
   const samples = circuit.samples;
-  const w = canvas.width;
-  const h = canvas.height;
-  const pad = expanded ? 48 : 22;
 
-  ctx.clearRect(0, 0, w, h);
+  // Optional Pit Entry / Pit Lane / Pit Exit detour line beside main straight
+  if (circuit.pitSamples?.length) {
+    ctx.beginPath();
+    circuit.pitSamples.forEach((ps, i) => {
+      const pt = projectWorldToMap(ps.point.x, ps.point.z, bounds, w, h, pad);
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = expanded ? 5 : 2.8;
+    ctx.stroke();
+  }
 
-  // Circuit outline stroke
+  // Outer kerb casing & primary racing tarmac ribbon
   ctx.beginPath();
   samples.forEach((s, i) => {
     const pt = projectWorldToMap(s.point.x, s.point.z, bounds, w, h, pad);
@@ -55,19 +59,20 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     else ctx.lineTo(pt.x, pt.y);
   });
   ctx.closePath();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-  ctx.lineWidth = expanded ? 18 : 11;
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
+  ctx.lineWidth = expanded ? 18 : preview ? 8.5 : 11;
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.65)';
-  ctx.lineWidth = expanded ? 12 : 7;
+  ctx.strokeStyle = preview ? 'rgba(226, 232, 240, 0.82)' : 'rgba(203, 213, 225, 0.68)';
+  ctx.lineWidth = expanded ? 11.5 : preview ? 5 : 6.8;
   ctx.stroke();
 
   // Track flow direction chevrons evenly around circuit
-  const arrowIndices = [15, 75, 135, 195, 255, 315];
-  for (const idx of arrowIndices) {
-    const s = samples[idx % samples.length];
+  const arrowCount = 6;
+  for (let k = 0; k < arrowCount; k += 1) {
+    const idx = Math.floor(((k + 0.5) / arrowCount) * samples.length) % samples.length;
+    const s = samples[idx];
     const p = projectWorldToMap(s.point.x, s.point.z, bounds, w, h, pad);
     const ang = Math.atan2(s.flatTangent.z, s.flatTangent.x);
     ctx.save();
@@ -75,7 +80,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     ctx.rotate(ang);
     ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
     ctx.beginPath();
-    const sz = expanded ? 7 : 4.5;
+    const sz = expanded ? 7 : preview ? 4 : 4.5;
     ctx.moveTo(sz, 0);
     ctx.lineTo(-sz * 0.7, -sz * 0.65);
     ctx.lineTo(-sz * 0.3, 0);
@@ -85,7 +90,7 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
     ctx.restore();
   }
 
-  // Start / Finish line perpendicular bar
+  // Start / Finish perpendicular checkered bar
   const fs = samples[circuit.finishSampleIdx];
   const fPt = projectWorldToMap(fs.point.x, fs.point.z, bounds, w, h, pad);
   const fAng = Math.atan2(fs.right.z, fs.right.x);
@@ -98,46 +103,87 @@ export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = f
   ctx.fillRect(expanded ? -5 : -3.5, -2.5, expanded ? 5 : 3.5, 2.5);
   ctx.fillRect(0, 0, expanded ? 5 : 3.5, 2.5);
   ctx.restore();
+}
 
-  // Next Active Checkpoint gate highlight
+/**
+ * Renders an overhead wireframe circuit preview diagram in the Main Menu dock.
+ */
+export function renderCircuitPreview(canvas, circuit) {
+  if (!canvas || !circuit?.samples?.length) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const pad = 16;
+  const bounds = computeTrackMapBounds(circuit.samples);
+
+  ctx.clearRect(0, 0, w, h);
+  drawCircuitBase(ctx, circuit, bounds, w, h, pad, { preview: true });
+
+  // Draw ordered sector dots
+  for (const cp of circuit.checkpoints || []) {
+    if (cp.index === 0) continue;
+    const cPt = projectWorldToMap(cp.point.x, cp.point.z, bounds, w, h, pad);
+    ctx.beginPath();
+    ctx.arc(cPt.x, cPt.y, 2.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fill();
+  }
+}
+
+export function renderTrackMap(canvas, circuit, snapshot, bounds, { expanded = false } = {}) {
+  if (!canvas || !circuit || !snapshot) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const samples = circuit.samples;
+  const w = canvas.width;
+  const h = canvas.height;
+  const pad = expanded ? 52 : 22;
+
+  ctx.clearRect(0, 0, w, h);
+  drawCircuitBase(ctx, circuit, bounds, w, h, pad, { expanded });
+
+  // Render all checkpoints (1..5), highlighting next active gate prominently
   const cps = circuit.checkpoints || [];
-  const nextCp = cps[snapshot.nextCheckpointIdx % Math.max(1, cps.length)];
-  if (nextCp && nextCp.index !== 0) {
-    const cPt = projectWorldToMap(nextCp.point.x, nextCp.point.z, bounds, w, h, pad);
-    const cAng = Math.atan2(nextCp.right.z, nextCp.right.x);
+  const activeIdx = snapshot.nextCheckpointIdx % Math.max(1, cps.length);
+  for (const cp of cps) {
+    if (cp.index === 0) continue;
+    const cPt = projectWorldToMap(cp.point.x, cp.point.z, bounds, w, h, pad);
+    const cAng = Math.atan2(cp.right.z, cp.right.x);
+    const isNext = cp.index === activeIdx;
+
     ctx.save();
     ctx.translate(cPt.x, cPt.y);
     ctx.rotate(cAng);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(expanded ? -11 : -7, -2.5, expanded ? 22 : 14, 5);
+    ctx.fillStyle = isNext ? '#f59e0b' : 'rgba(148, 163, 184, 0.55)';
+    ctx.fillRect(expanded ? -9 : -6, isNext ? -2.5 : -1.5, expanded ? 18 : 12, isNext ? 5 : 3);
     ctx.restore();
 
-    ctx.beginPath();
-    ctx.arc(cPt.x, cPt.y, expanded ? 12 : 7, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    if (isNext) {
+      ctx.beginPath();
+      ctx.arc(cPt.x, cPt.y, expanded ? 12 : 7, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
 
-    if (expanded) {
-      ctx.fillStyle = '#fde68a';
-      ctx.font = '700 12px Inter, sans-serif';
-      ctx.fillText(`NEXT CP ${nextCp.index}`, cPt.x + 14, cPt.y + 4);
+      if (expanded) {
+        ctx.fillStyle = '#fde68a';
+        ctx.font = '700 11px Inter, sans-serif';
+        ctx.fillText(`NEXT CP ${cp.index}`, cPt.x + 14, cPt.y + 4);
+      }
     }
   }
 
-  if (expanded) {
-    const labels = [
-      [samples[58], 'TURN 1'],
-      [samples[120], 'ESSES'],
-      [samples[185], 'HAIRPIN'],
-      [samples[265], 'WEST BOWL'],
-      [samples[345], 'PIT STRAIGHT'],
-    ];
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+  // Circuit-accurate corner names read from circuit.preset.cornerNames
+  if (expanded && circuit.preset?.cornerNames) {
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.88)';
     ctx.font = '700 11px Inter, sans-serif';
-    for (const [s, txt] of labels) {
+    for (const [tFrac, label] of circuit.preset.cornerNames) {
+      const s = samples[Math.floor(tFrac * samples.length) % samples.length];
       const pt = projectWorldToMap(s.point.x, s.point.z, bounds, w, h, pad);
-      ctx.fillText(txt, pt.x + 10, pt.y - 10);
+      ctx.fillText(label, pt.x + 10, pt.y - 9);
     }
   }
 
