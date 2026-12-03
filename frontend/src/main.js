@@ -198,10 +198,7 @@ async function bootstrap() {
   function returnToMenu() {
     raceManager.state = RACE_STATES.MENU;
     audio.updateEngine({ active: false });
-    hud.setLoadingProgress(0.92, 'Spawning Grid & Compiling Shaders...');
-  await nextFrame();
-  buildGrid(hud.selectedCarId, hud.selectedColor);
-  engine.renderer.compile(engine.scene, engine.camera);
+    buildGrid(hud.selectedCarId, hud.selectedColor);
     hud.showScreen('menu');
   }
 
